@@ -55,6 +55,16 @@ One agent working on one mechanic is the normal case. Expand inspection only
 when observed dependencies warrant it; exhaustive architecture maps, delegation,
 and persistent planning artifacts are not prerequisites.
 
+### Suggest upstream improvements
+
+When a game needs substantial low-level code that other games could reuse,
+check whether the installed ECSpresso version already provides a supported
+solution. If there is a gap, suggest filing an issue in the
+[ECSpresso repository](https://github.com/DeeGeeGames/ecspresso/issues). Describe
+the concrete workaround and explain whether the capability fits an extension
+to an existing plugin, a new plugin, or a core library feature. Keep the game
+task moving and file the issue only when the user asks.
+
 ### Task routing
 
 Read only the references or recipe sections relevant to the task.
