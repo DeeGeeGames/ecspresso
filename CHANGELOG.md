@@ -2,6 +2,14 @@
 
 All notable changes to ECSpresso are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### Added
+
+- The Three.js renderer plugin accepts an optional `renderFrame` callback in
+  both initialization modes for post-processing or custom draws after scene
+  synchronization.
+
 ## 0.24.1
 
 ### Changed

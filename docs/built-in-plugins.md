@@ -19,6 +19,7 @@
 | **Behavior Tree** | `ecspresso/plugins/ai/behavior-tree` | `update` | Composable priority-driven AI via behavior trees with typed blackboards and bound helpers for app-world leaf callbacks |
 | **Diagnostics** | `ecspresso/plugins/debug/diagnostics` | `render` | Performance monitoring and debug overlay |
 | **2D Renderer** | `ecspresso/plugins/rendering/renderer2D` | `render` | Automated PixiJS scene graph wiring |
+| **3D Renderer** | `ecspresso/plugins/rendering/renderer3D` | `render` | Automated Three.js scene graph wiring with an optional custom draw |
 
 Most system-based plugins accept a `phase` option for their primary system;
 inspect the factory options for multi-phase and fixed pipelines.
@@ -92,6 +93,57 @@ plugins have reactive/event responsibilities rather than a primary processing
 system. Ordering does not change their lifecycle, command visibility or event
 semantics. Catalogs do not represent plugin-installation dependencies or activate
 disabled systems. See [explicit processing order](systems.md#explicit-processing-order).
+
+
+## Three.js Post-processing
+
+Pass `renderFrame({ renderer, scene, camera, dt })` to `createRenderer3DPlugin`
+to replace its final draw. It runs once in each enabled render phase after
+ECSpresso synchronizes the Three.js scene, with `dt` in seconds. The callback
+can draw with a composer, run a multipass pipeline, or skip drawing. If you
+omit it, the plugin calls `renderer.render(scene, camera)` as usual.
+
+This example supplies its own Three.js objects and uses `RenderPixelatedPass`
+as the scene-rendering pass, followed by `OutputPass` for color output.
+
+```typescript
+import ECSpresso from 'ecspresso';
+import { createRenderer3DPlugin } from 'ecspresso/plugins/rendering/renderer3D';
+import { PerspectiveCamera, Scene, WebGLRenderer } from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { RenderPixelatedPass } from 'three/addons/postprocessing/RenderPixelatedPass.js';
+
+const renderer = new WebGLRenderer();
+renderer.setSize(640, 360);
+document.body.appendChild(renderer.domElement);
+const scene = new Scene();
+const camera = new PerspectiveCamera(60, 640 / 360, 0.1, 100);
+camera.position.z = 5;
+
+const composer = new EffectComposer(renderer);
+const pixelation = new RenderPixelatedPass(4, scene, camera);
+const output = new OutputPass();
+composer.addPass(pixelation);
+composer.addPass(output);
+
+const world = ECSpresso.create()
+  .withPlugin(createRenderer3DPlugin({
+    renderer, scene, camera,
+    renderFrame: ({ dt }) => composer.render(dt),
+  }))
+  .build();
+await world.initialize();
+```
+
+The hook also works in managed mode. Because the Three.js objects are created
+during initialization, you can create the composer on the first callback using
+the supplied objects, then reuse it. `startLoop: false` still lets you drive
+frames yourself with `world.update(dt)`.
+
+Your app owns the composer and its passes in either mode. Keep the composer in
+sync with the renderer's logical size and pixel ratio using `setSize()` and
+`setPixelRatio()`. Dispose the passes and composer once rendering has stopped.
 
 
 ## Behavior Tree Plugin
