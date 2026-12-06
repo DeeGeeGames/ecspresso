@@ -22,7 +22,7 @@ import type {
 	Euler,
 	Quaternion,
 } from 'three';
-import { definePlugin, type Plugin } from 'ecspresso';
+import { definePlugin, defineSystemRef, type Plugin } from 'ecspresso';
 import type { ComponentsConfig, EmptyConfig, EventsConfig, ResourcesConfig } from '../../type-utils';
 import type ECSpresso from 'ecspresso';
 import {
@@ -93,6 +93,15 @@ export interface Renderer3DResourceTypes {
 
 // ==================== Plugin Options ====================
 
+/** Active Three.js objects and timing for a custom frame draw. */
+export interface Renderer3DFrameContext {
+	readonly renderer: WebGLRenderer;
+	readonly scene: Scene;
+	readonly camera: Camera;
+	/** Delta passed to the world update, in seconds. */
+	readonly dt: number;
+}
+
 /**
  * Common options shared between both initialization modes.
  */
@@ -105,6 +114,8 @@ interface Renderer3DPluginCommonOptions<G extends string = 'renderer3d'> {
 	transform?: Transform3DPluginOptions;
 	/** When true, starts a requestAnimationFrame loop to drive ecs.update() automatically (default: true) */
 	startLoop?: boolean;
+	/** Synchronously replaces the default draw once per eligible render phase, after scene synchronization. */
+	renderFrame?: (frame: Renderer3DFrameContext) => void;
 }
 
 /**
@@ -364,7 +375,7 @@ type Renderer3DWorldConfig =
  * - 3D transform propagation (localTransform3D -> worldTransform3D)
  * - Render sync system (updates Three.js objects from ECS components)
  * - Scene graph management (auto-adds/removes Three.js objects)
- * - Render call (renderer.render(scene, camera) each frame)
+ * - Default `renderer.render(scene, camera)` draw or custom `renderFrame` callback
  * - Optional requestAnimationFrame loop
  *
  * Managed mode owns and disposes its WebGLRenderer when the world is disposed.
@@ -380,6 +391,7 @@ export function createRenderer3DPlugin<G extends string = 'renderer3d'>(
 		renderSyncPriority = 500,
 		transform: transformOptions,
 		startLoop = true,
+		renderFrame,
 	} = options;
 
 	// Determine mode: pre-initialized if renderer was provided
@@ -558,7 +570,7 @@ export function createRenderer3DPlugin<G extends string = 'renderer3d'>(
 			world.registerRequired('object3d', 'visible3d', () => ({ visible: true }));
 
 			// ==================== Render Sync System ====================
-			world
+			const syncSystem = world
 				.addSystem('renderer3d-sync')
 				.setPriority(renderSyncPriority)
 				.inPhase('render')
@@ -722,15 +734,25 @@ export function createRenderer3DPlugin<G extends string = 'renderer3d'>(
 					});
 
 			// ==================== Render System ====================
-			world
+			const renderSystem = world
 				.addSystem('renderer3d-render')
 				.setPriority(0)
 				.inPhase('render')
 				.inGroup(systemGroup)
-				.setProcess(() => {
-					if (cachedRenderer && cachedScene && cachedCamera) {
-						cachedRenderer.render(cachedScene, cachedCamera);
+				.setProcess(({ dt }) => {
+					if (!cachedRenderer || !cachedScene || !cachedCamera) return;
+					if (renderFrame) {
+						renderFrame({ renderer: cachedRenderer, scene: cachedScene, camera: cachedCamera, dt });
+						return;
 					}
+					cachedRenderer.render(cachedScene, cachedCamera);
 				});
+
+			if (renderFrame) {
+				// Guarantee sync before the hook without changing legacy draw ordering.
+				const syncRef = defineSystemRef('rendering.renderer3D.sync');
+				syncSystem.withRef(syncRef);
+				renderSystem.after(syncRef);
+			}
 		});
 }

@@ -1,8 +1,13 @@
 import ECSpresso from '../src/index';
 import { Application, CanvasSource, Sprite, Texture } from 'pixi.js';
-import { BoxGeometry, Mesh, MeshBasicMaterial, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
+import { BoxGeometry, Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
 import { createRenderer2DPlugin, createSpriteComponents } from '../src/plugins/rendering/renderer2D';
-import { createRenderer3DPlugin, createMeshComponents } from '../src/plugins/rendering/renderer3D';
+import {
+	createRenderer3DPlugin,
+	createMeshComponents,
+	createObject3DComponents,
+	type Renderer3DFrameContext,
+} from '../src/plugins/rendering/renderer3D';
 
 const requestFrame = window.requestAnimationFrame.bind(window);
 const cancelFrame = window.cancelAnimationFrame.bind(window);
@@ -74,8 +79,10 @@ async function threeOwnership(managed: boolean): Promise<void> {
 	await world.initialize();
 	const renderer = world.getResource('threeRenderer');
 	const originalDispose = renderer.dispose.bind(renderer);
-	const calls = { renderer: 0, geometry: 0, material: 0 };
+	const originalRender = renderer.render.bind(renderer);
+	const calls = { renderer: 0, geometry: 0, material: 0, draw: 0 };
 	renderer.dispose = function dispose() { calls.renderer++; originalDispose(); };
+	renderer.render = function render(scene, camera) { calls.draw++; originalRender(scene, camera); };
 	const geometry = new BoxGeometry();
 	const material = new MeshBasicMaterial();
 	geometry.addEventListener('dispose', () => { calls.geometry++; });
@@ -83,6 +90,7 @@ async function threeOwnership(managed: boolean): Promise<void> {
 	const mesh = new Mesh(geometry, material);
 	world.spawn(createMeshComponents(mesh, { x: 0, y: 0, z: -5 }));
 	world.update(0);
+	assert(calls.draw === 1, 'Three renderer did not perform one default draw');
 	assert(mesh.parent !== null, 'Three mesh was not attached');
 	await world.dispose();
 	assert(calls.renderer === Number(managed), 'Incorrect Three renderer ownership');
@@ -94,6 +102,54 @@ async function threeOwnership(managed: boolean): Promise<void> {
 	geometry.dispose();
 	material.dispose();
 	container.remove();
+}
+
+async function threeFrameDispatch(managed: boolean): Promise<void> {
+	const container = document.createElement('div');
+	document.body.appendChild(container);
+	const supplied = managed ? undefined : new WebGLRenderer();
+	if (supplied) container.appendChild(supplied.domElement);
+	const object = new Object3D();
+	const frames: Array<Renderer3DFrameContext & { parent: Object3D | null; x: number }> = [];
+	const plugin = createRenderer3DPlugin({
+		...(supplied
+			? { renderer: supplied, scene: new Scene(), camera: new PerspectiveCamera() }
+			: { container, width: 64, height: 64 }),
+		startLoop: false,
+		renderSyncPriority: -1,
+		renderFrame: (frame) => {
+			frames.push({ ...frame, parent: object.parent, x: object.matrixWorld.elements[12] });
+		},
+	});
+	const world = ECSpresso.create().withPlugin(plugin).build();
+	try {
+		await world.initialize();
+		const renderer = world.getResource('threeRenderer');
+		const scene = world.getResource('scene');
+		const camera = world.getResource('camera');
+		let defaultDraws = 0;
+		renderer.render = function render() { defaultDraws++; };
+
+		const entity = world.spawn(createObject3DComponents(object, { x: 3 }));
+		world.update(0.05);
+		world.mutateComponent(entity.id, 'localTransform3D', (transform) => { transform.x = 8; });
+		world.update(0.008);
+		world.disableSystemGroup('renderer3d');
+		world.update(0.016);
+
+		const [first, second] = frames;
+		assert(frames.length === 2, 'Expected one callback per enabled render phase');
+		assert(defaultDraws === 0, 'Three issued a default draw alongside the frame callback');
+		assert(frames.every(frame => frame.renderer === renderer && frame.scene === scene && frame.camera === camera),
+			'Frame callback did not receive the active Three objects');
+		assert(first?.dt === 0.05 && second?.dt === 0.008, 'Frame callback did not receive update deltas in seconds');
+		assert(first?.parent === scene && first.x === 3 && second?.x === 8,
+			'Frame callback ran before scene attachment or transform synchronization');
+	} finally {
+		await world.dispose();
+		supplied?.dispose();
+		container.remove();
+	}
 }
 
 async function pixiInstallationIsolation(): Promise<void> {
@@ -155,10 +211,12 @@ try {
 	await pixiOwnership(false);
 	await threeOwnership(true);
 	await threeOwnership(false);
+	await threeFrameDispatch(true);
+	await threeFrameDispatch(false);
 	await pixiInstallationIsolation();
 	await threeInstallationIsolation();
 	document.body.dataset['status'] = 'passed';
-	document.body.textContent = 'PASS: Pixi/Three renderer ownership and installation isolation';
+	document.body.textContent = 'PASS: Pixi/Three renderer ownership, Three frame dispatch, and installation isolation';
 } catch (error) {
 	document.body.dataset['status'] = 'failed';
 	document.body.textContent = String(error);

@@ -16,7 +16,8 @@ Build renderer ownership regressions with `bun run test:browser:renderers:build`
 and open `browser-tests/renderer-lifecycle.html`. Its status must become
 `passed`. It checks managed canvas/renderer disposal, supplied renderer survival,
 Pixi ticker detachment, and preservation of caller-owned display objects and
-GPU assets for both PixiJS and Three.js.
+GPU assets for both PixiJS and Three.js. It also checks default and custom
+Three.js draw dispatch and scene synchronization in both initialization modes.
 
 After building Bevy (`bun run examples:build:bevy`), run `bun run examples` and
 open `/stress-test/lifecycle.html`. Its status must become `passed`. This uses
