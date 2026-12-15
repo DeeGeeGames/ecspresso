@@ -210,6 +210,12 @@ world.addSystem('renderer')
 
 The `fixedUpdate` phase uses a time accumulator for deterministic simulation. A spiral-of-death cap (8 steps) prevents runaway accumulation.
 
+`ecs.currentTick` counts completed outer updates. `ecs.completedFixedSteps`
+starts at zero per world and advances after each fixed step and its command
+playback. All systems in a step see the previous count. A frame can complete
+zero or several steps. Disabled groups do not pause the world counter.
+Discarded time and interrupted steps do not count.
+
 ```typescript
 const world = ECSpresso.create()
   .withComponentTypes<Components>()

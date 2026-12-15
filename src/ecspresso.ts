@@ -171,6 +171,7 @@ export default class ECSpresso<
 	private _postUpdateHooks: Array<(ctx: { ecs: ECSpresso<Cfg>; dt: number }) => void> = [];
 	/** Global tick counter, incremented at the end of each update() */
 	private _currentTick: number = 0;
+	private _completedFixedSteps = 0;
 	/** Per-system last-seen change sequence for change detection */
 	private _systemLastSeqs: Map<object, number> = new Map();
 	/** Change threshold used for public getEntitiesWithQuery and between-system resolution */
@@ -447,6 +448,7 @@ export default class ECSpresso<
 			this._commandBuffer.playback(this);
 			this._fixedAccumulator -= this._fixedDt;
 			steps++;
+			if (this._lifecycleState === 'active') this._completedFixedSteps++;
 		}
 		if (this._lifecycleState !== 'active') return;
 		// Clamp accumulator if we hit the spiral-of-death cap
@@ -1810,6 +1812,11 @@ export default class ECSpresso<
 	 */
 	get currentTick(): number {
 		return this._currentTick;
+	}
+
+	/** Number of fixed steps completed by this world, including command playback. */
+	get completedFixedSteps(): number {
+		return this._completedFixedSteps;
 	}
 
 	/**
