@@ -117,7 +117,7 @@ Cleanup runs in reverse registration order when uninstalling the plugin or
 disposing the world. Cleanup functions may return promises. `await ecs.dispose()`
 waits for them and for system/resource teardown. Use
 `await ecs.uninstallPlugin(id)` for one installation. This detaches owned
-registrations and waits for cleanup before retry. See [plugins](plugins.md)
+registrations and waits for cleanup before retry. See [plugin authoring](plugin-authoring.md)
 for dependency checks, borrowed resources and failed installation rollback.
 Plugin cleanup, system detach, and
 resource disposal callbacks receive a `CleanupControl`. Call

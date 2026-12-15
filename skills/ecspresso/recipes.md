@@ -76,3 +76,51 @@ installed version.
   and assess feel separately when required. See [testing.md](testing.md).
 - **Excludes:** permanent state changes and discretionary new mechanics. A polish
   request can be satisfied by its observable effect without adding combat rules.
+
+## Input ownership
+
+Trace one action through device polling, platform adapters, the input plugin
+(if installed), action mapping, screen gates and the final consumer. Log the
+source, player, held state and press edge at each boundary for that action.
+A connected pad may be idle. Check which activity claims control, including
+whether the first button press also performs the action.
+
+- For one pad exposed by two adapters, verify a press reaches gameplay once.
+  Keep per-player ownership separate in local multiplayer.
+- Disconnect while holding a direction, reconnect with a different index, then
+  switch between two pads and keyboard. Check stale held values, duplicate
+  edges, prompt changes and navigation across a screen transition.
+- Reproduce selection and edge handling with injected samples. Report physical
+  reconnects and platform routing separately when only simulated.
+
+## Custom rendering
+
+For Three.js post-processing, check the installed `renderer3D` options first.
+Since 0.25, `renderFrame({ renderer, scene, camera, dt })` replaces the
+default draw after synchronization. Keep plugin scene attachment and transform
+sync. Route the supplied scene and camera through the custom pass chain once.
+A second default draw can overwrite the result.
+
+Create reusable passes outside the frame loop or lazily on first use. Update
+targets on resize and release owned resources on teardown. Leave borrowed
+renderer resources with their owner. Verify a moving entity, camera changes,
+resize and removal in the rendered frame. For older packages inspect the
+existing adapter before considering an upgrade.
+
+## Simulation clocks
+
+Identify which clock drives each state change. A frame can run zero or
+several fixed steps. Consume a press once even across multiple steps, and
+keep it pending if gameplay needs it on a frame with no step. Integrate
+simulation with fixed `dt`. Choose a separate clock for menu animation or
+wall-time deadlines when appropriate.
+
+In 0.26, compare `completedFixedSteps` before and after `world.update(dt)`.
+It advances after each completed fixed step and command playback. Within
+the step, systems see the previous count. Discarded time and interrupted
+steps do not count. `currentTick` counts completed outer updates.
+Disabled gameplay groups do not stop the world counter.
+
+Reproduce with two half steps followed by a multi-step frame. Check the
+counter delta and the gameplay state independently. Repeat across
+[pause and resume](recipes.md#pause-consistency) and check effect expiry.

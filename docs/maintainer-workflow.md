@@ -98,6 +98,11 @@ operations continue to use `GITHUB_TOKEN`.
 
 ## Keep documentation and distributions aligned
 
+After editing the source, run `bun run sync:skill` to replace the entire mirror.
+Run `bun test scripts/skill-documentation.test.ts` for a focused distribution,
+link and example check. Keep linked files inside the skill and reachable from
+`SKILL.md`. Use simple, stable headings for section links.
+
 The source consumer skill is `skills/ecspresso/`; its distributable mirror is
 `plugins/ecspresso/skills/ecspresso/`. Update both copies together. The skill
 must reference only files bundled in that skill or stable public URLs; the npm

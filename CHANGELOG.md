@@ -2,6 +2,14 @@
 
 All notable changes to ECSpresso are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### Changed
+
+- The ECSpresso application skill now routes tasks to focused references and
+  includes a read-only Bun inspector for installed versions, plugin exports
+  and declaration lookup.
+
 ## 0.26.0
 
 ### Added

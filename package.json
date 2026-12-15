@@ -217,6 +217,7 @@
 		"build:ts": "bun tsc -p tsconfig.build.json",
 		"build:js": "bun scripts/build.ts",
 		"build": "bun build:clean && bun build:ts && bun build:js",
+		"sync:skill": "bun scripts/sync-skill.ts",
 		"check:types": "bun tsc --noEmit --skipLibCheck",
 		"check": "bun run check:types && bun test",
 		"check:examples:consumer": "bun run build && bun tsc --noEmit -p tsconfig.examples-consumer.json",

@@ -6,8 +6,9 @@ Read this reference when a feature mutates component data or relies on a
 ## Marks and consumers
 
 `spawn`, `addComponent`, and `addComponents` mark affected components
-automatically. Mark in-place writes explicitly when the owning query does not
-declare `mutates`:
+automatically. For a writable reference obtained outside a system query,
+mark raw in-place writes explicitly. Inside system queries use the declared
+or selective write paths below.
 
 ```typescript
 position.x += 10;
@@ -17,7 +18,7 @@ ecs.markChanged(entityId, 'position');
 `changed` includes an entity when any listed component was marked since that
 system last ran. Each system consumes marks independently. Marks from an earlier
 system or phase are visible to later systems in the same frame; marks from a
-lower-priority system are seen on the consumer's next run.
+system that runs later are seen on the consumer's next run.
 
 A `changed` declaration subscribes its components at registration. When at
 least one subscription exists, marks for unsubscribed components are discarded.

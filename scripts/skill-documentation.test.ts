@@ -1,7 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { existsSync } from 'node:fs';
-import { readdir } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { readFile, readdir } from 'node:fs/promises';
+import { dirname, relative, resolve } from 'node:path';
 
 const repositoryRoot = resolve(import.meta.dir, '..');
 const skillSourceDirectory = resolve(repositoryRoot, 'skills/ecspresso');
@@ -24,12 +23,27 @@ async function readJsonObject(path: string): Promise<Record<string, unknown>> {
 	return value;
 }
 
-async function getMarkdownFiles(directory: string): Promise<ReadonlyArray<string>> {
-	const entries = await readdir(directory, { withFileTypes: true });
-	return entries
-		.filter(entry => entry.isFile() && entry.name.endsWith('.md'))
-		.map(entry => entry.name)
+async function getSkillFiles(directory: string): Promise<string[]> {
+	const entries = await readdir(directory, { recursive: true, withFileTypes: true });
+	return entries.filter(entry => !entry.isDirectory())
+		.map(entry => relative(directory, resolve(entry.parentPath, entry.name)))
 		.sort();
+}
+
+async function readLinks(path: string) {
+	const anchors = new Set<string>();
+	const links: string[] = [];
+	Bun.markdown.render(await readText(path), {
+		heading(text, { id }) {
+			if (id) anchors.add(id);
+			return text;
+		},
+		link(text, { href }) {
+			if (!/^https?:\/\//.test(href)) links.push(href);
+			return text;
+		},
+	}, { headings: { ids: true } });
+	return { anchors, links };
 }
 
 function getCapturedValues(pattern: RegExp, text: string): ReadonlyArray<string> {
@@ -47,6 +61,10 @@ describe('distributed ECSpresso skill documentation', () => {
 		));
 
 		expect(snippets).toEqual(fixtures);
+
+		const authoring = await readText(resolve(skillSourceDirectory, 'plugin-authoring.md'));
+		const orderedPlugin = await readText(resolve(repositoryRoot, 'scripts/skill-examples/ordered-plugin.test.ts'));
+		expect(authoring).toContain('```typescript\n' + orderedPlugin + '```');
 	});
 
 	test('catalogs exactly the plugin paths exported by the package', async () => {
@@ -78,31 +96,31 @@ describe('distributed ECSpresso skill documentation', () => {
 	});
 
 	test('keeps the source and distributable skill copies byte-aligned', async () => {
-		const sourceFiles = await getMarkdownFiles(skillSourceDirectory);
-		const mirrorFiles = await getMarkdownFiles(skillMirrorDirectory);
+		const sourceFiles = await getSkillFiles(skillSourceDirectory);
+		const mirrorFiles = await getSkillFiles(skillMirrorDirectory);
 		expect(mirrorFiles).toEqual(sourceFiles);
 
-		const mismatches = (await Promise.all(sourceFiles.map(async file => ({
-			file,
-			matches: await readText(resolve(skillSourceDirectory, file))
-				=== await readText(resolve(skillMirrorDirectory, file)),
-		}))))
-			.filter(result => !result.matches)
-			.map(result => result.file);
-
-		expect(mismatches).toEqual([]);
+		for (const file of sourceFiles) {
+			const source = await readFile(resolve(skillSourceDirectory, file));
+			const mirror = await readFile(resolve(skillMirrorDirectory, file));
+			expect(mirror.equals(source), file).toBe(true);
+		}
 	});
 
-	test('ships every relative markdown reference linked by the skill', async () => {
-		const skillFiles = await getMarkdownFiles(skillSourceDirectory);
-		const missingReferences = (await Promise.all(skillFiles.map(async file => {
-			const filePath = resolve(skillSourceDirectory, file);
-			const references = getCapturedValues(/\]\(([^)#]+\.md)(?:#[^)]+)?\)/g, await readText(filePath));
-			return references
-				.map(reference => resolve(dirname(filePath), reference))
-				.filter(reference => !existsSync(reference));
-		}))).flat();
-
-		expect(missingReferences).toEqual([]);
+	test('all bundled files are reachable and section links resolve', async () => {
+		const files = (await getSkillFiles(skillSourceDirectory)).map(file => resolve(skillSourceDirectory, file));
+		const pages = new Map(await Promise.all(files.filter(file => file.endsWith('.md'))
+			.map(async file => [file, await readLinks(file)] as const)));
+		const reachable = new Set([resolve(skillSourceDirectory, 'SKILL.md')]);
+		for (const file of reachable) {
+			for (const href of pages.get(file)?.links ?? []) {
+				const [name, anchor] = href.split('#');
+				const target = name ? resolve(dirname(file), name) : file;
+				expect(files, file + ' -> ' + href).toContain(target);
+				if (anchor) expect(pages.get(target)?.anchors.has(anchor), href).toBe(true);
+				reachable.add(target);
+			}
+		}
+		expect(files.filter(file => !reachable.has(file))).toEqual([]);
 	});
 });
