@@ -565,8 +565,11 @@ export function createTweenPlugin<G extends string = 'tweens'>(
 				})
 				.setProcess(({ queries, dt, ecs }) => {
 					for (const entity of queries.tweens) {
-						const tween = entity.components.tween as Tween;
-						const entityComponents = entity.components as Record<string, unknown>;
+						const entityComponents = ecs.getEntity(entity.id)?.components;
+						if (!entityComponents) continue;
+						const tween = entityComponents.tween;
+						if (!tween || (tween.state === 'complete' && !tween.justFinished)) continue;
+						ecs.markChanged(entity.id, 'tween');
 
 						// Reset justFinished flag from previous frame
 						if (tween.justFinished) {
@@ -574,9 +577,6 @@ export function createTweenPlugin<G extends string = 'tweens'>(
 							// Component removal was queued, skip processing
 							continue;
 						}
-
-						// Skip completed tweens
-						if (tween.state === 'complete') continue;
 
 						// Resolve pending state: capture null from values
 						if (tween.state === 'pending') {

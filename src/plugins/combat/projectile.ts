@@ -194,7 +194,7 @@ export function createProjectilePlugin<G extends string = 'combat', L extends st
 				})
 				.setProcess(({ queries, ecs, dt }) => {
 					for (const entity of queries.homing) {
-						const { projectile, projectileTarget, localTransform } = entity.components;
+						const { projectile, projectileTarget } = entity.components;
 
 						// Target no longer exists — remove projectile
 						if (!ecs.getEntity(projectileTarget.entityId)) {
@@ -208,6 +208,8 @@ export function createProjectilePlugin<G extends string = 'combat', L extends st
 							continue;
 						}
 
+						const localTransform = ecs.getComponent(entity.id, 'localTransform');
+						if (!localTransform) continue;
 						const dx = targetTransform.x - localTransform.x;
 						const dy = targetTransform.y - localTransform.y;
 						const distSq = dx * dx + dy * dy;
@@ -235,6 +237,7 @@ export function createProjectilePlugin<G extends string = 'combat', L extends st
 				.inGroup(systemGroup)
 				.addQuery('linear', {
 					with: ['projectile', 'projectileDirection', 'localTransform'],
+					mutates: ['localTransform'],
 				})
 				.setProcess(({ queries, dt }) => {
 					for (const entity of queries.linear) {

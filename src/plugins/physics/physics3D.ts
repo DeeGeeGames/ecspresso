@@ -137,7 +137,10 @@ export function createForce3D(x: number, y: number, z: number): { force3D: Vecto
  * Accumulate a force onto an entity's force3D component.
  */
 export function applyForce3D(
-	ecs: { getComponent(id: number, name: 'force3D'): Vector3D | undefined },
+	ecs: {
+		getComponent(id: number, name: 'force3D'): Vector3D | undefined;
+		markChanged?(id: number, name: 'force3D'): void;
+	},
 	entityId: number,
 	fx: number,
 	fy: number,
@@ -148,6 +151,7 @@ export function applyForce3D(
 	force.x += fx;
 	force.y += fy;
 	force.z += fz;
+	ecs.markChanged?.(entityId, 'force3D');
 }
 
 /**
@@ -157,6 +161,7 @@ export function applyImpulse3D(
 	ecs: {
 		getComponent(id: number, name: 'velocity3D'): Vector3D | undefined;
 		getComponent(id: number, name: 'rigidBody3D'): RigidBody | undefined;
+		markChanged?(id: number, name: 'velocity3D'): void;
 	},
 	entityId: number,
 	ix: number,
@@ -170,13 +175,17 @@ export function applyImpulse3D(
 	velocity.x += ix / rigidBody.mass;
 	velocity.y += iy / rigidBody.mass;
 	velocity.z += iz / rigidBody.mass;
+	ecs.markChanged?.(entityId, 'velocity3D');
 }
 
 /**
  * Directly set an entity's velocity3D.
  */
 export function setVelocity3D(
-	ecs: { getComponent(id: number, name: 'velocity3D'): Vector3D | undefined },
+	ecs: {
+		getComponent(id: number, name: 'velocity3D'): Vector3D | undefined;
+		markChanged?(id: number, name: 'velocity3D'): void;
+	},
 	entityId: number,
 	vx: number,
 	vy: number,
@@ -187,6 +196,7 @@ export function setVelocity3D(
 	velocity.x = vx;
 	velocity.y = vy;
 	velocity.z = vz;
+	ecs.markChanged?.(entityId, 'velocity3D');
 }
 
 // ==================== Internal: Collider Info ====================
@@ -405,13 +415,18 @@ export function createPhysics3DPlugin<L extends string = never, G extends string
 					// full per-entity body of this loop. Needs collision response to
 					// wake sleepers back up; keep in sync with physics2D when landed.
 					for (const entity of queries.bodies) {
-						const { localTransform3D, velocity3D, rigidBody3D, force3D } = entity.components;
+						const { rigidBody3D } = entity.components;
 
 						// Static bodies: skip entirely
 						if (rigidBody3D.type === 'static') continue;
+						const components = ecs.getEntity(entity.id)?.components;
+						if (!components) continue;
+						const { localTransform3D, velocity3D, force3D } = components;
+						if (!localTransform3D || !velocity3D || !force3D) continue;
 
 						// Dynamic bodies: apply gravity, forces, drag
 						if (rigidBody3D.type === 'dynamic') {
+							ecs.markChanged(entity.id, 'velocity3D');
 							// 1. Gravity
 							const gsdt = rigidBody3D.gravityScale * dt;
 							velocity3D.x += gx * gsdt;
@@ -447,6 +462,7 @@ export function createPhysics3DPlugin<L extends string = never, G extends string
 						force3D.z = 0;
 
 						ecs.markChanged(entity.id, 'localTransform3D');
+						ecs.markChanged(entity.id, 'force3D');
 					}
 				});
 
@@ -516,7 +532,11 @@ export function createPhysics3DPlugin<L extends string = never, G extends string
 					let count = 0;
 
 					for (const entity of queries.aabbOnly) {
-						const { localTransform3D, rigidBody3D, velocity3D, collisionLayer, aabb3DCollider } = entity.components;
+						const { localTransform3D, rigidBody3D, aabb3DCollider } = entity.components;
+						const components = ecs.getEntity(entity.id)?.components;
+						if (!components) continue;
+						const { velocity3D, collisionLayer } = components;
+						if (!velocity3D || !collisionLayer) continue;
 						const slot = ensureSlot(count, entity.id, collisionLayer.layer, collisionLayer.collidesWith, rigidBody3D, velocity3D);
 						if (!fillBaseColliderInfo3D(
 							slot,
@@ -528,7 +548,11 @@ export function createPhysics3DPlugin<L extends string = never, G extends string
 					}
 
 					for (const entity of queries.sphereOnly) {
-						const { localTransform3D, rigidBody3D, velocity3D, collisionLayer, sphereCollider } = entity.components;
+						const { localTransform3D, rigidBody3D, sphereCollider } = entity.components;
+						const components = ecs.getEntity(entity.id)?.components;
+						if (!components) continue;
+						const { velocity3D, collisionLayer } = components;
+						if (!velocity3D || !collisionLayer) continue;
 						const slot = ensureSlot(count, entity.id, collisionLayer.layer, collisionLayer.collidesWith, rigidBody3D, velocity3D);
 						if (!fillBaseColliderInfo3D(
 							slot,
@@ -541,7 +565,11 @@ export function createPhysics3DPlugin<L extends string = never, G extends string
 
 					// fillBaseColliderInfo3D picks aabb when both present — preserves prior precedence.
 					for (const entity of queries.both) {
-						const { localTransform3D, rigidBody3D, velocity3D, collisionLayer, aabb3DCollider, sphereCollider } = entity.components;
+						const { localTransform3D, rigidBody3D, aabb3DCollider, sphereCollider } = entity.components;
+						const components = ecs.getEntity(entity.id)?.components;
+						if (!components) continue;
+						const { velocity3D, collisionLayer } = components;
+						if (!velocity3D || !collisionLayer) continue;
 						const slot = ensureSlot(count, entity.id, collisionLayer.layer, collisionLayer.collidesWith, rigidBody3D, velocity3D);
 						if (!fillBaseColliderInfo3D(
 							slot,

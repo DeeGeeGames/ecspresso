@@ -91,7 +91,7 @@ const loop = (last: number) => (now: number) => {
 requestAnimationFrame(loop(performance.now()));
 ```
 
-> **`mutates` in one line:** declares which components a system writes — auto-marks them as changed each tick and narrows the rest of `with` to `Readonly<T>`. Less boilerplate, more compile-time safety.
+> **`mutates` in one line:** declares which components a system writes — auto-marks them as changed each tick and keeps undeclared query data readonly by default. Less boilerplate, more compile-time safety.
 
 For larger applications, pass the narrow `SystemRegistrarOf<typeof world>` type
 to system registration modules. The [Systems guide](./systems.md#application-registration-modules)

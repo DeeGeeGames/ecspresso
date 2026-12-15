@@ -11,7 +11,7 @@ import {
 	type SystemDefaults,
 	type SystemRegistrar,
 } from "./system-registrar";
-import { SystemBuilder, PROCESS_EACH_QUERY } from "./system-builder";
+import { SystemBuilder, isProcessEachQuery } from "./system-builder";
 import { buildSystemSchedule } from './system-schedule';
 import { checkRequiredCycle } from "./utils/check-required-cycle";
 import { version } from "../package.json";
@@ -580,102 +580,108 @@ export default class ECSpresso<
 				}
 			}
 
-			// Fire onEntityEnter callbacks before process
-			const enterTracking = this._entityEnterTracking.get(system);
-			if (enterTracking && system.onEntityEnter) {
-				for (const queryName in system.onEntityEnter) {
-					if (!this._canProcessSystem(system)) break;
-					const results = queryResults[queryName];
-					const seenEntities = enterTracking.get(queryName);
-					if (!results || !seenEntities) continue;
-
-					const callback = system.onEntityEnter[queryName];
-					if (!callback) continue;
-
-					// Build set of current entity IDs for pruning
-					const frameSet = this._entityEnterFrameSet;
-					frameSet.clear();
-
-					for (const entity of results) {
+			// A callback may throw after a partial write. Always publish declared
+			// writes before advancing the system's own observation threshold.
+			try {
+				// Fire onEntityEnter callbacks before process
+				const enterTracking = this._entityEnterTracking.get(system);
+				if (enterTracking && system.onEntityEnter) {
+					for (const queryName in system.onEntityEnter) {
 						if (!this._canProcessSystem(system)) break;
-						frameSet.add(entity.id);
-						if (!seenEntities.has(entity.id)) {
-							seenEntities.add(entity.id);
-							callback({ entity, ecs: this });
-						}
-					}
+						const results = queryResults[queryName];
+						const seenEntities = enterTracking.get(queryName);
+						if (!results || !seenEntities) continue;
 
-					// Prune stale entries (entities no longer in query results)
-					for (const id of seenEntities) {
-						if (!frameSet.has(id)) {
-							seenEntities.delete(id);
-						}
-					}
-				}
-			}
-			if (this._lifecycleState !== 'active') return;
-			const canProcess = this._canProcessSystem(system);
+						const callback = system.onEntityEnter[queryName];
+						if (!callback) continue;
 
-			if (system.process && canProcess) {
-				const shouldRun = hasResults || system.runWhenEmpty || !hasQueries;
-				if (shouldRun) {
-					const previousHint = this._activeScopeHint;
-					this._activeScopeHint = system.inScreens?.length && currentScreen !== null ? currentScreen : null;
-					const t0 = this._diagnosticsEnabled ? performance.now() : 0;
-					try {
-						system.process(ctx);
-					} finally {
-						this._activeScopeHint = previousHint;
-						if (this._diagnosticsEnabled) {
-							this._systemTimings.set(system.label, performance.now() - t0);
-						}
-					}
-				}
-			}
-			if (this._lifecycleState !== 'active') return;
-			if (this._scheduleDirty) this._rebuildPhaseSystems();
+						// Build set of current entity IDs for pruning
+						const frameSet = this._entityEnterFrameSet;
+						frameSet.clear();
 
-			// Auto-mark iterated entities for queries that declared `mutates`.
-			// Publish completed callback writes even after self-removal. Runs
-			// after process() and before the threshold advance so the
-			// system's own threshold captures its auto-marks (no feedback loop).
-			const autoMarkPairs = system._autoMarkPairs;
-			if (autoMarkPairs) {
-				const em = this._entityManager;
-				for (let p = 0; p < autoMarkPairs.length; p++) {
-					const pair = autoMarkPairs[p];
-					if (!pair) continue;
-					const mutatesIdx = pair.mutatesIdx;
-					const mutatesLen = mutatesIdx.length;
-					// Skip the entity walk entirely if none of the mutated components
-					// is subscribed — every markChangedByIdx call would no-op anyway.
-					if (!em.hasAnySubscribed(mutatesIdx)) continue;
-					if (pair.kind === 'list') {
-						const results = queryResults[pair.queryName] as Array<FilteredEntity<Cfg['components']>> | undefined;
-						if (!results) continue;
-						for (let i = 0; i < results.length; i++) {
-							const entity = results[i];
-							if (!entity) continue;
-							for (let j = 0; j < mutatesLen; j++) {
-								const idx = mutatesIdx[j];
-								if (idx !== undefined) em.markChangedByIdx(entity.id, idx);
+						for (const entity of results) {
+							if (!this._canProcessSystem(system)) break;
+							frameSet.add(entity.id);
+							if (!seenEntities.has(entity.id)) {
+								seenEntities.add(entity.id);
+								callback({ entity, ecs: this });
 							}
 						}
-					} else {
-						const entity = queryResults[pair.queryName] as FilteredEntity<Cfg['components']> | undefined;
-						if (!entity) continue;
-						for (let j = 0; j < mutatesLen; j++) {
-							const idx = mutatesIdx[j];
-							if (idx !== undefined) em.markChangedByIdx(entity.id, idx);
+
+						// Prune stale entries (entities no longer in query results)
+						for (const id of seenEntities) {
+							if (!frameSet.has(id)) {
+								seenEntities.delete(id);
+							}
 						}
 					}
 				}
+				if (this._lifecycleState !== 'active') return;
+				const canProcess = this._canProcessSystem(system);
+
+				if (system.process && canProcess) {
+					const shouldRun = hasResults || system.runWhenEmpty || !hasQueries;
+					if (shouldRun) {
+						const previousHint = this._activeScopeHint;
+						this._activeScopeHint = system.inScreens?.length && currentScreen !== null ? currentScreen : null;
+						const t0 = this._diagnosticsEnabled ? performance.now() : 0;
+						try {
+							system.process(ctx);
+						} finally {
+							this._activeScopeHint = previousHint;
+							if (this._diagnosticsEnabled) {
+								this._systemTimings.set(system.label, performance.now() - t0);
+							}
+						}
+					}
+				}
+				if (this._lifecycleState !== 'active') return;
+			} finally {
+				if (system._autoMarkPairs && this._lifecycleState === 'active') {
+					this._publishQueryWrites(system._autoMarkPairs, queryResults);
+				}
 			}
+			if (this._scheduleDirty) this._rebuildPhaseSystems();
 
 			// Record this system's last-seen sequence so it won't re-process these marks
 			if (this._systemLastSeqs.has(system)) this._systemLastSeqs.set(system, this._entityManager.changeSeq);
 		}
 		if (this._lifecycleState === 'active' && this._scheduleDirty) this._rebuildPhaseSystems();
+	}
+
+	private _publishQueryWrites(
+		autoMarkPairs: NonNullable<System<Cfg>['_autoMarkPairs']>,
+		queryResults: Record<string, { id: number } | { id: number }[] | undefined>,
+	): void {
+		const em = this._entityManager;
+		for (let p = 0; p < autoMarkPairs.length; p++) {
+			const pair = autoMarkPairs[p];
+			if (!pair) continue;
+			const mutatesIdx = pair.mutatesIdx;
+			const mutatesLen = mutatesIdx.length;
+			// Skip the entity walk entirely if none of the mutated components
+			// is subscribed — every markChangedByIdx call would no-op anyway.
+			if (!em.hasAnySubscribed(mutatesIdx)) continue;
+			if (pair.kind === 'list') {
+				const results = queryResults[pair.queryName];
+				if (!Array.isArray(results)) continue;
+				for (let i = 0; i < results.length; i++) {
+					const entity = results[i];
+					if (!entity) continue;
+					for (let j = 0; j < mutatesLen; j++) {
+						const idx = mutatesIdx[j];
+						if (idx !== undefined) em.markChangedByIdx(entity.id, idx);
+					}
+				}
+			} else {
+				const entity = queryResults[pair.queryName];
+				if (!entity || Array.isArray(entity)) continue;
+				for (let j = 0; j < mutatesLen; j++) {
+					const idx = mutatesIdx[j];
+					if (idx !== undefined) em.markChangedByIdx(entity.id, idx);
+				}
+			}
+		}
 	}
 
 	/** Validate between framework callbacks without allocating on unchanged updates. */
@@ -1155,7 +1161,7 @@ export default class ECSpresso<
 				query._mutatesIdx = mutatesIdx;
 				// setProcessEach handles its own per-entity marking inline to
 				// preserve return-value precision; skip it for autoMarkPairs.
-				if (queryName !== PROCESS_EACH_QUERY) {
+				if (!isProcessEachQuery(query)) {
 					autoMarkPairs.push({ queryName, mutatesIdx, kind });
 				}
 			}
@@ -1880,9 +1886,12 @@ export default class ECSpresso<
 		if (component === undefined) {
 			throw new Error(`Entity ${entityId} does not have component "${String(componentName)}"`);
 		}
-		mutator(component);
-		this._entityManager.markChanged(entityId, componentName);
-		return component;
+		try {
+			mutator(component);
+			return component;
+		} finally {
+			if (this._lifecycleState === 'active') this._entityManager.markChanged(entityId, componentName);
+		}
 	}
 
 	/**

@@ -77,8 +77,10 @@ export async function startECSpresso(options: StartOptions): Promise<() => Promi
 	ecs
 		.addSystem('bounce')
 		.inPhase('postUpdate')
-		.setProcessEach({ with: ['localTransform', 'velocity', 'radius'] }, ({ entity }) => {
+		.setProcessEach({ with: ['localTransform', 'velocity', 'radius'], mutates: ['localTransform', 'velocity'] }, ({ entity }) => {
 			const { localTransform, velocity, radius } = entity.components;
+			if (localTransform.x >= radius && localTransform.x <= WORLD_W - radius &&
+				localTransform.y >= radius && localTransform.y <= WORLD_H - radius) return false;
 			if (localTransform.x < radius) {
 				localTransform.x = radius;
 				velocity.x = Math.abs(velocity.x);

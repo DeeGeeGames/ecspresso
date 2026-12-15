@@ -165,12 +165,14 @@ function setVillagerColor(world: ECS, entityId: number, color: number): void {
 	const gfx = world.getComponent(entityId, 'graphics');
 	if (!gfx) return;
 	drawVillager(gfx, color);
+	world.markChanged(entityId, 'graphics');
 }
 
 function updateStateIndicator(world: ECS, entityId: number, state: string): void {
 	const indicator = world.getComponent(entityId, 'stateIndicator');
 	if (!indicator) return;
 	drawStateIndicator(indicator, state);
+	world.markChanged(entityId, 'stateIndicator');
 }
 
 // ==================== Explore Helpers ====================
@@ -348,10 +350,12 @@ const villagerTree = defineBehaviorTree<VillagerBB>('villager', {
 								const res = world.getComponent(bb.targetEntityId, 'resource');
 								if (res && res.supply > 0) {
 									res.supply -= DEPOSIT_AMOUNT;
+									world.markChanged(bb.targetEntityId, 'resource');
 									bb.carried += DEPOSIT_AMOUNT;
 									const gfx = world.getComponent(bb.targetEntityId, 'graphics');
 									if (gfx) {
 										drawResource(gfx, res.supply);
+										world.markChanged(bb.targetEntityId, 'graphics');
 									}
 								}
 							}

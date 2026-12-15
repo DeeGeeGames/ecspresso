@@ -577,14 +577,17 @@ export function createRenderer3DPlugin<G extends string = 'renderer3d'>(
 				.inGroup(systemGroup)
 				.addQuery('meshes', {
 					with: ['mesh', 'worldTransform3D', 'visible3d'],
+					mutates: ['mesh'],
 					changed: ['worldTransform3D'],
 				})
 				.addQuery('groups', {
 					with: ['group', 'worldTransform3D', 'visible3d'],
+					mutates: ['group'],
 					changed: ['worldTransform3D'],
 				})
 				.addQuery('objects', {
 					with: ['object3d', 'worldTransform3D', 'visible3d'],
+					mutates: ['object3d'],
 					changed: ['worldTransform3D'],
 				})
 				.setProcess(({ queries }) => {

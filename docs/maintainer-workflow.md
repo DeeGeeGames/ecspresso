@@ -48,8 +48,8 @@ For changes involving systems, map the affected boundary before coding:
 - screens, groups, and required assets determine whether processing runs.
 
 Declarations are an inspection index, not a complete dependency graph.
-Omitting `mutates` leaves required components writable, readonly narrowing is
-shallow, optional and otherwise visible components may still be accessed, and
+Query reads are readonly by default. Methods and retained aliases can still
+mutate data, and
 the callback's world reference can reach beyond declared queries and resources.
 Inspect the processing code and its immediate producers and consumers.
 

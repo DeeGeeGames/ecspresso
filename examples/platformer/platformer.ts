@@ -57,7 +57,8 @@ const ecs = ECSpresso.create()
 ecs.addSystem('ground-reset')
 	.inPhase('fixedUpdate')
 	.setPriority(2000)
-	.setProcessEach({ with: ['groundContact'] }, ({ entity }) => {
+	.setProcessEach({ with: ['groundContact'], mutates: ['groundContact'] }, ({ entity }) => {
+		if (!entity.components.groundContact.grounded) return false;
 		entity.components.groundContact.grounded = false;
 	});
 
@@ -76,10 +77,10 @@ function applyGroundLanding(
 ) {
 	gc.grounded = true;
 	restartTimer(timers.coyote);
-	if (timers.jumpBuffer.active && vel) {
-		vel.y = JUMP_VELOCITY;
-		timers.jumpBuffer.active = false;
-	}
+	if (!timers.jumpBuffer.active || !vel) return false;
+	vel.y = JUMP_VELOCITY;
+	timers.jumpBuffer.active = false;
+	return true;
 }
 
 function getPlayerTimers(timers: Partial<Record<PlayerTimerSlot, PlayerTimer>>): { coyote: PlayerTimer; jumpBuffer: PlayerTimer } | undefined {
@@ -99,7 +100,12 @@ ecs.addSystem('ground-detect')
 				const timers = world.getComponent(id, 'timers');
 				if (!gc || !timers) return;
 				const player = getPlayerTimers(timers);
-				if (player) applyGroundLanding(gc, player, world.getComponent(id, 'velocity'));
+				if (!player) return;
+				const velocity = world.getComponent(id, 'velocity');
+				const jumped = applyGroundLanding(gc, player, velocity);
+				world.markChanged(id, 'groundContact');
+				world.markChanged(id, 'timers');
+				if (jumped) world.markChanged(id, 'velocity');
 			};
 			if (world.getComponent(data.entityA, 'player') && data.normalY > 0.5) {
 				handle(data.entityA);
@@ -115,24 +121,25 @@ ecs.addSystem('ground-detect')
 ecs.addSystem('player-input')
 	.inPhase('preUpdate')
 	.withResources(['inputState'])
-	.setProcessEach({ with: ['player', 'velocity', 'groundContact', 'timers'] }, ({ entity, resources: { inputState: input } }) => {
-		const { velocity, groundContact, timers } = entity.components;
-		const player = getPlayerTimers(timers);
-		if (!player) return;
+	.setProcessEach({ with: ['player', 'velocity', 'groundContact', 'timers'], mutates: ['velocity'] }, ({ entity, ecs, resources: { inputState: input } }) => {
+		const { velocity, groundContact } = entity.components;
+		const timers = ecs.getComponent(entity.id, 'timers');
+		if (!timers?.coyote || !timers.jumpBuffer) return false;
 
 		const left = input.actions.isActive('moveLeft') ? -MOVE_SPEED : 0;
 		const right = input.actions.isActive('moveRight') ? MOVE_SPEED : 0;
 		velocity.x = left + right;
 
-		const canJump = groundContact.grounded || player.coyote.active;
+		const canJump = groundContact.grounded || timers.coyote.active;
 		if (input.actions.justActivated('jump')) {
 			if (canJump) {
 				velocity.y = JUMP_VELOCITY;
-				player.coyote.active = false;
-				player.jumpBuffer.active = false;
+				timers.coyote.active = false;
+				timers.jumpBuffer.active = false;
 			} else {
-				restartTimer(player.jumpBuffer);
+				restartTimer(timers.jumpBuffer);
 			}
+			ecs.markChanged(entity.id, 'timers');
 		}
 	});
 

@@ -253,6 +253,7 @@ export function stopAnimation(
 	if (!anim) return false;
 
 	anim.playing = false;
+	ecs.markChanged(entityId, 'spriteAnimation');
 	return true;
 }
 
@@ -269,6 +270,7 @@ export function resumeAnimation(
 	if (!anim) return false;
 
 	anim.playing = true;
+	ecs.markChanged(entityId, 'spriteAnimation');
 	return true;
 }
 
@@ -412,13 +414,15 @@ export function createSpriteAnimationPlugin<
 				})
 				.setProcess(({ queries, dt, ecs }) => {
 					for (const entity of queries.animations) {
-						const anim = entity.components.spriteAnimation as SpriteAnimation;
+						const anim = ecs.getComponent(entity.id, 'spriteAnimation');
+						if (!anim) continue;
 						const clip = anim.set.clips[anim.current];
 						if (!clip) continue;
 
 						// Clear justFinished from previous frame
 						if (anim.justFinished) {
 							anim.justFinished = false;
+							ecs.markChanged(entity.id, 'spriteAnimation');
 							continue;
 						}
 
@@ -429,17 +433,14 @@ export function createSpriteAnimationPlugin<
 						if (clip.frames.length <= 1) continue;
 
 						const previousFrame = anim.currentFrame;
+						ecs.markChanged(entity.id, 'spriteAnimation');
 						anim.elapsed += dt * anim.speed;
 
 						processFrameAdvancement(anim, clip, entity.id, ecs);
 
 						// Sync sprite texture if frame changed
 						if (anim.currentFrame !== previousFrame || previousFrame === 0) {
-							syncSpriteTexture(entity.components as Record<string, unknown>, anim, clip);
-						}
-
-						if (anim.currentFrame !== previousFrame) {
-							ecs.markChanged(entity.id, 'spriteAnimation');
+							syncSpriteTexture(entity.components, anim, clip, ecs, entity.id);
 						}
 					}
 				});
@@ -453,13 +454,17 @@ export function createSpriteAnimationPlugin<
  * following the tween plugin's cross-component pattern.
  */
 function syncSpriteTexture(
-	entityComponents: Record<string, unknown>,
+	entityComponents: object,
 	anim: SpriteAnimation,
 	clip: SpriteAnimationClip,
+	ecs: { markChanged(id: number, name: string): void },
+	entityId: number,
 ): void {
+	if (!('sprite' in entityComponents)) return;
 	const sprite = entityComponents['sprite'];
 	if (sprite && typeof sprite === 'object' && 'texture' in sprite) {
-		(sprite as { texture: unknown }).texture = clip.frames[anim.currentFrame];
+		ecs.markChanged(entityId, 'sprite');
+		sprite.texture = clip.frames[anim.currentFrame];
 	}
 }
 

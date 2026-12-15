@@ -17,6 +17,7 @@ describe('Query Type Utilities', () => {
 		// Define a query using the new pattern
 		const movingEntitiesQuery = createQueryDefinition({
 			with: ['position', 'velocity'],
+			mutates: ['position'],
 			without: ['dead']
 		});
 
@@ -31,7 +32,7 @@ describe('Query Type Utilities', () => {
 
 			// TypeScript should know these components are optional
 			if (entity.components.health) {
-				entity.components.health.value -= 1;
+				world.mutateComponent(entity.id, 'health', health => { health.value -= 1; });
 			}
 
 			// TypeScript should prevent access to excluded components

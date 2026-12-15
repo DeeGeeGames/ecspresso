@@ -9,6 +9,20 @@ All notable changes to ECSpresso are documented here. Format loosely follows [Ke
 - Worlds expose a read-only `completedFixedSteps` counter that advances after
   each fixed simulation step and its command playback.
 
+### Breaking changes
+
+- System queries now expose readonly data and result arrays by default.
+  Declare required writes with literal `mutates` keys or use `mutateComponent`
+  for individual entities. Infer builder arguments from the query definition
+  and give each list or singleton a distinct name. See the systems guide for
+  migration and the limits of compile-time enforcement.
+
+### Fixed
+
+- Declared and selective writes publish marks even when a callback throws.
+  Built-in producers now report changes including timer progress and the
+  final reset of `justFinished`. Reusable definitions keep world-local indices.
+
 ## 0.25.0
 
 ### Added

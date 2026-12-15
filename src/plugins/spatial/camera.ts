@@ -343,6 +343,7 @@ export function createCameraPlugin<G extends string = 'camera'>(
 							existing.deadzoneY = followData.deadzoneY;
 							existing.offsetX = followData.offsetX;
 							existing.offsetY = followData.offsetY;
+							ecs.markChanged(cameraState.entityId, 'cameraFollow');
 						} else {
 							ecs.addComponent(cameraState.entityId, 'cameraFollow', followData);
 						}
@@ -360,18 +361,21 @@ export function createCameraPlugin<G extends string = 'camera'>(
 						if (!camera) return;
 						camera.x = x;
 						camera.y = y;
+						ecs.markChanged(cameraState.entityId, 'camera');
 					};
 
 					cameraState.setZoom = (zoom: number) => {
 						const camera = ecs.getComponent(cameraState.entityId, 'camera');
 						if (!camera) return;
 						camera.zoom = zoom;
+						ecs.markChanged(cameraState.entityId, 'camera');
 					};
 
 					cameraState.setRotation = (rotation: number) => {
 						const camera = ecs.getComponent(cameraState.entityId, 'camera');
 						if (!camera) return;
 						camera.rotation = rotation;
+						ecs.markChanged(cameraState.entityId, 'camera');
 					};
 
 					cameraState.setBounds = (minX: number, minY: number, maxX: number, maxY: number) => {
@@ -381,6 +385,7 @@ export function createCameraPlugin<G extends string = 'camera'>(
 							existing.minY = minY;
 							existing.maxX = maxX;
 							existing.maxY = maxY;
+							ecs.markChanged(cameraState.entityId, 'cameraBounds');
 						} else {
 							ecs.addComponent(cameraState.entityId, 'cameraBounds', { minX, minY, maxX, maxY });
 						}
@@ -397,6 +402,7 @@ export function createCameraPlugin<G extends string = 'camera'>(
 						const shake = ecs.getComponent(cameraState.entityId, 'cameraShake');
 						if (shake) {
 							shake.trauma = Math.min(1, Math.max(0, shake.trauma + amount));
+							ecs.markChanged(cameraState.entityId, 'cameraShake');
 						} else {
 							ecs.addComponent(cameraState.entityId, 'cameraShake', {
 								...resolveShakeOptions(true),
@@ -418,7 +424,9 @@ export function createCameraPlugin<G extends string = 'camera'>(
 				.setProcess(({ queries, dt, ecs }) => {
 					const t = Math.min(1, dt);
 					for (const entity of queries.cameras) {
-						const { camera, cameraFollow } = entity.components;
+						const { cameraFollow } = entity.components;
+						const camera = ecs.getComponent(entity.id, 'camera');
+						if (!camera) continue;
 						if (cameraFollow.target < 0) continue;
 
 						const targetWorld = ecs.getComponent(cameraFollow.target, 'worldTransform');
@@ -428,6 +436,8 @@ export function createCameraPlugin<G extends string = 'camera'>(
 						const goalY = targetWorld.y + cameraFollow.offsetY;
 						const dx = goalX - camera.x;
 						const dy = goalY - camera.y;
+						if (Math.abs(dx) <= cameraFollow.deadzoneX && Math.abs(dy) <= cameraFollow.deadzoneY) continue;
+						ecs.markChanged(entity.id, 'camera');
 
 						if (Math.abs(dx) > cameraFollow.deadzoneX) {
 							const sign = dx > 0 ? 1 : -1;
@@ -452,6 +462,7 @@ export function createCameraPlugin<G extends string = 'camera'>(
 				.inGroup(systemGroup)
 				.addQuery('shakeCameras', {
 					with: ['camera', 'cameraShake'],
+					mutates: ['cameraShake'],
 				})
 				.setProcess(({ queries, dt }) => {
 					for (const entity of queries.shakeCameras) {
@@ -468,6 +479,7 @@ export function createCameraPlugin<G extends string = 'camera'>(
 				.inGroup(systemGroup)
 				.addQuery('boundedCameras', {
 					with: ['camera', 'cameraBounds'],
+					mutates: ['camera'],
 				})
 				.setProcess(({ queries }) => {
 					for (const entity of queries.boundedCameras) {
@@ -596,7 +608,8 @@ export function createCameraPlugin<G extends string = 'camera'>(
 						const [cameraEntity] = queries.cameras;
 						if (!cameraEntity) return;
 
-						const cam = cameraEntity.components.camera;
+						const cam = ecs.getComponent(cameraEntity.id, 'camera');
+						if (!cam) return;
 						const inputState = ecs.tryGetResource<ZoomInputState>('inputState');
 						if (!inputState) return;
 
@@ -618,6 +631,7 @@ export function createCameraPlugin<G extends string = 'camera'>(
 							const isoBeforeX = camIsoX + screenOffX / cam.zoom;
 							const isoBeforeY = camIsoY + screenOffY / cam.zoom;
 
+							ecs.markChanged(cameraEntity.id, 'camera');
 							cam.zoom = newZoom;
 
 							// New camera iso position so the same point stays under cursor
@@ -637,6 +651,7 @@ export function createCameraPlugin<G extends string = 'camera'>(
 								cameraState,
 							);
 
+							ecs.markChanged(cameraEntity.id, 'camera');
 							cam.zoom = newZoom;
 
 							cam.x = worldBefore.x - (inputState.pointer.position.x - cameraState.viewportWidth / 2) / newZoom;

@@ -215,11 +215,13 @@ export default function registerGameStateSystems(
 				// score/wave tracking is handled by gameplay-plugin's collision system
 				if (entity.components.enemy) {
 					entity.components.enemy.isDestroying = true;
+					ecs.markChanged(data.entityId, 'enemy');
 
 					if (entity.components.localTransform3D) {
 						entity.components.localTransform3D.sx = 1.5;
 						entity.components.localTransform3D.sy = 1.5;
 						entity.components.localTransform3D.sz = 1.5;
+						ecs.markChanged(data.entityId, 'localTransform3D');
 					}
 
 					// Enemies reaching the player already have pendingDestroy from ai-plugin

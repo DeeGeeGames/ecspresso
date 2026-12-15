@@ -366,11 +366,10 @@ describe('Transform Plugin', () => {
 			// Transform propagation runs in postUpdate phase and should see the mark
 			ecs.addSystem('custom-movement')
 				.inPhase('update')
-				.addQuery('entities', { with: ['localTransform'] as const })
-				.setProcess(({ queries, ecs }) => {
+				.addQuery('entities', { with: ['localTransform'], mutates: ['localTransform'] })
+				.setProcess(({ queries }) => {
 					for (const e of queries.entities) {
 						e.components.localTransform.x += 50;
-						ecs.markChanged(e.id, 'localTransform');
 					}
 				});
 

@@ -105,6 +105,7 @@ function setGuardVisual(world: ECS, entityId: number, color: number): void {
 	const gfx = world.getComponent(entityId, 'graphics');
 	if (!gfx) return;
 	drawBean(gfx.clear(), GUARD_RADIUS, color);
+	world.markChanged(entityId, 'graphics');
 	// Range ring is a child of the guard graphic — redraw it too
 	const ring = gfx.children[0];
 	if (!(ring instanceof Graphics)) return;
@@ -131,6 +132,7 @@ function advanceWaypointIndex(world: ECS, entityId: number): void {
 	const patrol = world.getComponent(entityId, 'patrol');
 	if (!patrol) return;
 	patrol.currentIndex = (patrol.currentIndex + 1) % patrol.waypoints.length;
+	world.markChanged(entityId, 'patrol');
 }
 
 // ==================== State Machine ====================

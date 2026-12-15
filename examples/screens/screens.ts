@@ -213,12 +213,13 @@ playing.addSystem('dotSpawner')
 	.setProcess(({ queries }) => {
 		const clock = queries.clock;
 		if (!clock) return;
-		const slot = clock.components.timers['dotSpawn'];
+		const slot = ecs.getComponent(clock.id, 'timers')?.['dotSpawn'];
 		if (!slot?.justFinished) return;
 		spawnDot();
 		slot.elapsed = 0;
 		slot.duration = nextSpawnInterval();
 		slot.active = true;
+		ecs.markChanged(clock.id, 'timers');
 	});
 
 // Dot movement — lifetime expiry is handled by the timer plugin's onComplete

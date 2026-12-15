@@ -159,7 +159,8 @@ describe('SystemBuilder', () => {
 			.install((world) => {
 				world.addSystem('TypedSystem')
 					.addQuery('entities', {
-						with: ['position', 'health']
+						with: ['position', 'health'],
+						mutates: ['position', 'health'],
 					})
 					.setProcess(({ queries }) => {
 						for (const entity of queries.entities) {
@@ -376,7 +377,7 @@ describe('setProcessEach', () => {
 
 		world.addSystem('movement')
 			.setProcessEach(
-				{ with: ['position', 'velocity'] },
+				{ with: ['position', 'velocity'], mutates: ['position'] },
 				({ entity, dt }) => {
 					entity.components.position.x += entity.components.velocity.x * dt;
 					entity.components.position.y += entity.components.velocity.y * dt;

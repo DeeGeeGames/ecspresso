@@ -677,7 +677,7 @@ describe('System Phases', () => {
 
 			ecs.addSystem('increment')
 				.inPhase('fixedUpdate')
-				.addQuery('counters', { with: ['counter'] })
+				.addQuery('counters', { with: ['counter'], mutates: ['counter'] })
 				.setProcess(({ queries }) => {
 					for (const entity of queries.counters) {
 						entity.components.counter.value++;

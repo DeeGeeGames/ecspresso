@@ -497,3 +497,15 @@ describe('Timer Events', () => {
 		});
 	});
 });
+
+test('changed observers see timer progression, completion and reset, then silence', () => {
+	const world = ECSpresso.create().withPlugin(createTimerPlugin()).build();
+	const seen: [number, boolean][] = [];
+	world.addSystem('observer').setProcessEach({ with: ['timers'], changed: ['timers'] }, ({ entity }) => {
+		const timer = entity.components.timers['fuse'];
+		if (timer) seen.push([timer.elapsed, timer.justFinished]);
+	});
+	world.spawn({ timers: { fuse: createTimer(0.25) } });
+	for (let i = 0; i < 4; i++) world.update(0.125);
+	expect(seen).toEqual([[0.125, false], [0.25, true], [0.25, false]]);
+});

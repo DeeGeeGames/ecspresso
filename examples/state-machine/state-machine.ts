@@ -101,6 +101,7 @@ function updateEnemyColor(ecsWorld: ECS, entityId: number, color: number): void 
 	const gfx = ecsWorld.getComponent(entityId, 'graphics');
 	if (!gfx) return;
 	gfx.clear().circle(0, 0, 15).fill(color);
+	ecsWorld.markChanged(entityId, 'graphics');
 }
 
 // ==================== State Machine Definition ====================

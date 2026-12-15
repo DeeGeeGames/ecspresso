@@ -246,6 +246,7 @@ export function createSelectionPlugin<G extends string = 'selection', A extends 
 						const w = Math.abs(curX - startX);
 						const h = Math.abs(curY - startY);
 
+						ecs.markChanged(selectionState.boxEntityId, 'graphics');
 						g.clear();
 						g.rect(minX, minY, w, h);
 						g.fill(fillOptions);
@@ -331,15 +332,15 @@ export function createSelectionPlugin<G extends string = 'selection', A extends 
 				.addQuery('selectedUnits', {
 					with: ['selected', 'sprite'],
 				})
-				.setOnEntityEnter('selectedUnits', ({ entity }) => {
-					entity.components.sprite.tint = selectedTint;
+				.setOnEntityEnter('selectedUnits', ({ entity, ecs }) => {
+					ecs.mutateComponent(entity.id, 'sprite', sprite => { sprite.tint = selectedTint; });
 				})
 				.addQuery('deselectedUnits', {
 					with: ['selectable', 'sprite'],
 					without: ['selected'],
 				})
-				.setOnEntityEnter('deselectedUnits', ({ entity }) => {
-					entity.components.sprite.tint = 0xFFFFFF;
+				.setOnEntityEnter('deselectedUnits', ({ entity, ecs }) => {
+					ecs.mutateComponent(entity.id, 'sprite', sprite => { sprite.tint = 0xFFFFFF; });
 				});
 		});
 }
