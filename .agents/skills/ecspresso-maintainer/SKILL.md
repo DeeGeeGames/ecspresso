@@ -20,5 +20,5 @@ tests by regression value, and finish with the validation required by
 `AGENTS.md`.
 
 When changing the consumer skill, edit `skills/ecspresso/` as the source and
-keep `plugins/ecspresso/skills/ecspresso/` byte-identical. Do not put repository
-maintenance instructions into the consumer skill.
+run `bun run sync:skill` to keep `plugins/ecspresso/skills/ecspresso/` byte-identical.
+Do not put repository maintenance instructions into the consumer skill.

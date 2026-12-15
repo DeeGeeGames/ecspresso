@@ -358,7 +358,7 @@ await ecs.dispose();             // complete asynchronous world teardown
 
 `uninstallPlugin(id)` returns `Promise<boolean>`. Await removal before
 reinstalling. A missing ID resolves to `false`. Unsafe removal and cleanup
-failures reject. See [plugins](plugins.md) for the ownership contract.
+failures reject. See [plugin authoring](plugin-authoring.md) for the ownership contract.
 
 `await dispose()` runs all plugin cleanups, detaches all systems,
 including pending builders without initializing them, removes entities and
