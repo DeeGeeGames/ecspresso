@@ -267,6 +267,8 @@ interface System<
 	 * System will be skipped if any required asset is not loaded.
 	 */
 	requiredAssets?: ReadonlyArray<keyof Cfg['assets'] & string>;
+	/** @internal Resource dependencies used during plugin removal. */
+	_resourceKeys?: ReadonlyArray<keyof Cfg['resources'] & string>;
 	/**
 	 * When true, the system's process function runs even when all queries
 	 * return zero entities. Default is false (system is skipped when all

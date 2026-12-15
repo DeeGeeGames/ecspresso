@@ -3,7 +3,7 @@ import ECSpresso from './ecspresso';
 import { definePlugin } from './plugin';
 
 describe('Plugin cleanup registry', () => {
-	test('onCleanup runs registered fns in reverse order on uninstallPlugin', () => {
+	test('onCleanup runs registered fns in reverse order on uninstallPlugin', async () => {
 		const calls: string[] = [];
 
 		const plugin = definePlugin('cleanup-order')
@@ -16,18 +16,18 @@ describe('Plugin cleanup registry', () => {
 		const world = ECSpresso.create().withPlugin(plugin).build();
 
 		expect(world.installedPlugins).toContain('cleanup-order');
-		const removed = world.uninstallPlugin('cleanup-order');
+		const removed = await world.uninstallPlugin('cleanup-order');
 		expect(removed).toBe(true);
 		expect(calls).toEqual(['third', 'second', 'first']);
 		expect(world.installedPlugins).not.toContain('cleanup-order');
 	});
 
-	test('uninstallPlugin returns false for a plugin that is not installed', () => {
+	test('uninstallPlugin returns false for a plugin that is not installed', async () => {
 		const world = ECSpresso.create().build();
-		expect(world.uninstallPlugin('nonexistent')).toBe(false);
+		expect(await world.uninstallPlugin('nonexistent')).toBe(false);
 	});
 
-	test('uninstallPlugin is idempotent after the first successful call', () => {
+	test('uninstallPlugin is idempotent after the first successful call', async () => {
 		const calls: string[] = [];
 
 		const plugin = definePlugin('idempotent')
@@ -37,12 +37,12 @@ describe('Plugin cleanup registry', () => {
 
 		const world = ECSpresso.create().withPlugin(plugin).build();
 
-		expect(world.uninstallPlugin('idempotent')).toBe(true);
-		expect(world.uninstallPlugin('idempotent')).toBe(false);
+		expect(await world.uninstallPlugin('idempotent')).toBe(true);
+		expect(await world.uninstallPlugin('idempotent')).toBe(false);
 		expect(calls).toEqual(['ran']);
 	});
 
-	test('dispose runs cleanups for all plugins in reverse install order', () => {
+	test('dispose runs cleanups for all plugins in reverse install order', async () => {
 		const calls: string[] = [];
 
 		const pluginA = definePlugin('a')
@@ -64,13 +64,14 @@ describe('Plugin cleanup registry', () => {
 			.withPlugin(pluginC)
 			.build();
 
-		world.dispose();
+		const disposal = world.dispose();
 
 		expect(calls).toEqual(['c-cleanup', 'b-cleanup', 'a-cleanup']);
 		expect(world.installedPlugins).toEqual([]);
+		await disposal;
 	});
 
-	test('reinstall after uninstall re-runs install (and registers fresh cleanups)', () => {
+	test('reinstall after uninstall re-runs install (and registers fresh cleanups)', async () => {
 		const calls: string[] = [];
 
 		const plugin = definePlugin('reinstallable')
@@ -82,57 +83,49 @@ describe('Plugin cleanup registry', () => {
 		const world = ECSpresso.create().withPlugin(plugin).build();
 		expect(calls).toEqual(['install']);
 
-		world.uninstallPlugin('reinstallable');
+		await world.uninstallPlugin('reinstallable');
 		expect(calls).toEqual(['install', 'cleanup']);
 
 		world.installPlugin(plugin);
 		expect(calls).toEqual(['install', 'cleanup', 'install']);
 
-		world.uninstallPlugin('reinstallable');
+		await world.uninstallPlugin('reinstallable');
 		expect(calls).toEqual(['install', 'cleanup', 'install', 'cleanup']);
 	});
 
-	test('a cleanup that throws does not prevent later cleanups from running', () => {
+	test('a cleanup that throws does not prevent later cleanups from running', async () => {
 		const calls: string[] = [];
-		const warn = console.warn;
-		const warnings: unknown[][] = [];
-		console.warn = (...args: unknown[]) => { warnings.push(args); };
+		const plugin = definePlugin('throwing')
+			.install((_world, onCleanup) => {
+				onCleanup(() => calls.push('first'));
+				onCleanup(() => { throw new Error('boom'); });
+				onCleanup(() => calls.push('third'));
+			});
 
-		try {
-			const plugin = definePlugin('throwing')
-				.install((_world, onCleanup) => {
-					onCleanup(() => calls.push('first'));
-					onCleanup(() => { throw new Error('boom'); });
-					onCleanup(() => calls.push('third'));
-				});
-
-			const world = ECSpresso.create().withPlugin(plugin).build();
-			world.uninstallPlugin('throwing');
-			expect(calls).toEqual(['third', 'first']);
-			expect(warnings.length).toBeGreaterThan(0);
-		} finally {
-			console.warn = warn;
-		}
+		const world = ECSpresso.create().withPlugin(plugin).build();
+		await expect(world.uninstallPlugin('throwing')).rejects.toThrow('boom');
+		expect(calls).toEqual(['third', 'first']);
 	});
 
-	test('one-arg install (no onCleanup) still type-checks and installs cleanly', () => {
+	test('one-arg install (no onCleanup) still type-checks and installs cleanly', async () => {
 		// Backward-compat path: existing plugins do not declare the second param.
 		const plugin = definePlugin('legacy')
+			.withResourceTypes<{ marker: { v: number } }>()
 			.install((world) => {
-				world.addResource('marker' as never, { v: 1 } as never);
+				world.addResource('marker', { v: 1 });
 			});
 
 		const world = ECSpresso.create().withPlugin(plugin).build();
 		expect(world.installedPlugins).toContain('legacy');
-		expect(world.uninstallPlugin('legacy')).toBe(true);
+		expect(await world.uninstallPlugin('legacy')).toBe(true);
 	});
 
-	test('plugins with no registered cleanups still uninstall successfully', () => {
+	test('plugins with no registered cleanups still uninstall successfully', async () => {
 		const plugin = definePlugin('no-cleanups')
 			.install((_world, _onCleanup) => {});
 
 		const world = ECSpresso.create().withPlugin(plugin).build();
-		expect(world.uninstallPlugin('no-cleanups')).toBe(true);
+		expect(await world.uninstallPlugin('no-cleanups')).toBe(true);
 		expect(world.installedPlugins).not.toContain('no-cleanups');
 	});
 });

@@ -52,13 +52,26 @@ sync or async disposer that runs (in reverse order) when
 Each disposer receives a `CleanupControl`; use `cleanup.requestDisposal()` if
 the disposer itself must initiate world teardown.
 
-`world.uninstallPlugin(id)` is synchronous and only runs that plugin's
-registered cleanup callbacks; it does not remove systems or other registrations
-made by the plugin. `await world.dispose()` performs complete asynchronous
-world teardown and waits for registered async cleanup, system detachment, and
-initialized resource disposal.
-This includes asynchronous cleanup already started by standalone uninstall;
-its failures are retained for the world-disposal result.
+Await `world.uninstallPlugin(id)` before reinstalling or testing the boolean
+result. Missing IDs resolve to `false`. Removal detaches owned systems,
+handlers and subscriptions before releasing dependencies. The promise waits
+for cleanup and rejects on failure. World disposal joins pending removals
+and reports cleanup errors. Keep per-frame processing synchronous.
+
+Register through the world received by the installer or initializer, including
+after an `await`. The normal process context exposes the application world.
+Use `onCleanup` for external listeners and allocations. Borrow shared resources
+with `getResource` and leave their disposal to the owner. After removal,
+`getResource` throws for a missing key and `tryGetResource` returns undefined.
+Remove live components that need owned disposers before uninstall. Remove
+dependent systems and plugins first. Explicit runtime provider IDs in
+`.requires<Config>('provider')` allow the framework to reject unsafe removal.
+Independently installed nested plugins survive removal of a user.
+
+Synchronous installation and builder failures expose cleanup completion on
+`PluginInstallationError.rollback`. Await it before retrying. A rejected
+`world.initialize()` waits for rollback of the failed installation. See
+[lifecycle](lifecycle.md) for teardown ordering.
 
 The builder mirrors `ECSpresso.create()`:
 - `.withComponentTypes<T>()`, `.withEventTypes<T>()`, `.withResourceTypes<T>()`, `.withAssetTypes<T>()`, `.withScreenTypes<T>()` — declare types this plugin provides

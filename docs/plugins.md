@@ -81,8 +81,8 @@ const visualEffectsPlugin = definePlugin('visual-effects')
   });
 ```
 
-Defaults apply only to `addSystem` calls made inside that plugin's `install`
-callback. They do not affect systems registered elsewhere or systems installed
+Defaults apply to `addSystem` calls made through the installation's world view.
+They do not affect systems registered elsewhere or systems installed
 by other plugins. Per-system builder calls override a default.
 
 For application-owned modules that only group system registration, use
@@ -107,8 +107,7 @@ const inputPlugin = definePlugin('input')
     window.addEventListener('keydown', handler);
     onCleanup(() => window.removeEventListener('keydown', handler));
 
-    const off = world.on('someEvent', () => { /* ... */ });
-    onCleanup(off);
+    world.on('someEvent', () => { /* automatically disconnected */ });
   });
 ```
 
@@ -134,18 +133,82 @@ explicit control has the same semantics in browsers, Bun, and Node.
 ### Uninstalling plugins at runtime
 
 ```typescript
-world.uninstallPlugin('input');  // runs cleanup disposers, returns true if found
-await world.dispose();           // full, asynchronous world teardown
+const removed = await world.uninstallPlugin('input');
+if (removed) world.installPlugin(inputPlugin);
+await world.dispose();
 ```
 
-`uninstallPlugin()` remains a synchronous plugin-cleanup operation and does
-not remove systems or other registrations that the plugin installed. An async
-cleanup started by standalone `uninstallPlugin()` is observed and reported by
-the library but is not awaited by that boolean-returning API. World disposal
-joins those already-started cleanups and reports their failures, even when the
-plugin has already been uninstalled. It also detaches every remaining
-system; automatic per-plugin ownership and uninstall-time removal of every
-registration is a separate feature.
+**Migration.** Await `uninstallPlugin(id)` before branching on the result or
+reinstalling. It now returns `Promise<boolean>`. An absent ID resolves to
+`false`, and concurrent calls join the same removal. Reinstalling during
+removal throws. Previously, uninstall ran cleanup callbacks and left systems
+installed. It now disconnects registrations immediately after validation,
+waits for in-flight initialization and system detachment, runs cleanup in
+reverse registration order and releases owned resources in reverse dependency
+order. A failed release rejects the promise after the remaining cleanup runs.
+World disposal joins pending removals and also reports earlier cleanup errors.
+For installations still present at full world disposal, cleanup retains the
+existing reverse installation order.
+
+Each installation receives its own registration view of the world. Keep that
+reference for later registration, including after an `await`. System
+initializers and resource factories also receive it. Registration ownership
+does not follow arbitrary references to the original world. Process callbacks
+continue to receive the ordinary world and run synchronously.
+
+| Registration | Lifetime |
+|---|---|
+| Systems, pending builders, system scopes and system event handlers | Removed together. A surviving system's `before` or `after` reference can block removal. |
+| Change filters | Shared readers keep their subscriptions. Removing the final reader restores the world’s original tracking mode. |
+| Event, component, resource, screen and post-update subscriptions | Unsubscribed before detach. Existing unsubscribe handles remain safe to call. |
+| Reactive queries and required-component rules | Removed for future changes. Existing components remain on their entities. |
+| Component disposers | Remove affected components first. Uninstall rejects while a live component needs its disposer. |
+| Resources | The installation owns the registration. Register an `onDispose` callback only for work the plugin owns. A borrowed object remains the caller's responsibility. |
+| Nested plugins | An exclusively nested provider leaves with its final user. An independently installed provider survives. |
+| Builder asset and screen definitions | Definitions incorporated into world managers live until world disposal. Runtime screen subscriptions are removable. |
+
+Plugin registration rejects conflicting resource, reactive query or component
+disposer keys. Use `getResource` to borrow an existing resource. World types
+describe keys that may be registered. After removal `getResource` throws for
+a missing key, and `tryGetResource` returns `undefined`.
+
+Use `.requires<MovementRequires>('transform', 'input')` to declare runtime
+providers in addition to compile-time requirements. Install them first.
+Removal checks these IDs, nested installs, declared resource dependencies,
+`withResources` and system ordering before changing the world. A type-only
+`.requires<MovementRequires>()` cannot identify providers at runtime. Declare
+dependencies accessed through closures or direct world reads explicitly.
+
+### Installation failure and retry
+
+```typescript
+import { PluginInstallationError } from 'ecspresso';
+
+try {
+  world.installPlugin(inputPlugin);
+} catch (error) {
+  if (error instanceof PluginInstallationError) await error.rollback;
+  throw error;
+}
+```
+
+Keep installers synchronous. A thrown installer immediately loses its
+registrations and identity. Its `PluginInstallationError` retains the failure
+in `cause` and exposes a `rollback` promise for cleanup completion or errors.
+A failed `build()` also disposes earlier installations in the unreachable
+world. If an owned factory or system initializer rejects during
+`await world.initialize()`, initialization rejects after rollback. Correct
+the failure, reinstall the plugin and initialize again. Rollback also removes
+dependent installations identified by runtime IDs. For live components, the
+old disposer stays attached only to the preexisting value until its first
+replacement or removal. Initialization of a late system during an update
+keeps the existing asynchronous error reporting
+through `console.error` after rollback.
+
+Rollback covers registrations. Entity mutations, DOM listeners and external
+allocations need explicit cleanup. Register that work immediately with
+`onCleanup`. A callback that initiates disposal
+must use its cleanup control so it cannot wait on itself.
 
 ## Choosing Plugins or Application Registration
 

@@ -45,6 +45,8 @@ export interface Plugin<
 	ReactiveQueryNames extends string = never,
 > {
 	readonly id: string;
+	/** Runtime providers that must stay installed for this plugin. */
+	readonly dependencies?: readonly string[];
 	readonly install: (world: ECSpresso<MergeConfigs<Cfg, Requires>>, onCleanup: PluginCleanupRegistrar) => void;
 	/**
 	 * Default system configuration applied to every `world.addSystem(...)` call
@@ -103,6 +105,7 @@ export class PluginBuilder<
 > {
 	constructor(private readonly _id: string) {}
 
+	private _dependencies: readonly string[] = [];
 	private _systemDefaults?: SystemDefaults<MergeConfigs<Cfg, Requires>>;
 
 	/**
@@ -322,9 +325,9 @@ export class PluginBuilder<
 	 * `TransformWorldConfig`). The install callback will see these types
 	 * merged into its world parameter. Since that world is writable, required
 	 * overlapping values must be mutually compatible with the installed world.
-	 * Pure type-level operation with no runtime cost.
+	 * Optional plugin IDs also establish runtime removal constraints.
 	 */
-	requires<R extends WorldConfig>(): PluginBuilder<
+	requires<R extends WorldConfig = EmptyConfig>(...dependencies: string[]): PluginBuilder<
 		Cfg,
 		R,
 		Labels,
@@ -332,6 +335,7 @@ export class PluginBuilder<
 		AssetGroupNames,
 		ReactiveQueryNames
 	> {
+		this._dependencies = dependencies;
 		return this as unknown as PluginBuilder<
 			Cfg,
 			R,
@@ -353,6 +357,7 @@ export class PluginBuilder<
 	): Plugin<Cfg, Requires, Labels, Groups, AssetGroupNames, ReactiveQueryNames> {
 		return {
 			id: this._id,
+			...(this._dependencies.length ? { dependencies: this._dependencies } : {}),
 			install,
 			...(this._systemDefaults ? { systemDefaults: this._systemDefaults } : {}),
 		} as Plugin<Cfg, Requires, Labels, Groups, AssetGroupNames, ReactiveQueryNames>;

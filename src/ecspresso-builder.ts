@@ -2,6 +2,7 @@ import ECSpresso, { type InstallPluginParam, type PluginError } from "./ecspress
 import AssetManager, { AssetConfiguratorImpl, createAssetConfigurator } from "./asset-manager";
 import ScreenManager, { ScreenConfiguratorImpl, createScreenConfigurator } from "./screen-manager";
 import type { ResourceFactoryWithDeps, ResourceDirectValue } from "./resource-manager";
+import { PluginInstallationError } from './plugin-lifetime';
 import type { Plugin } from "./plugin";
 import type { WorldConfig, EmptyConfig, MergeConfigs, TypesAreCompatible, WithComponents, WithEvents, WithResources } from "./type-utils";
 import type { AssetConfiguratorFn, AssetsResource } from "./asset-types";
@@ -309,6 +310,23 @@ export class ECSpressoBuilder<
 	> {
 		const ecspresso = new ECSpresso() as ECSpresso<Cfg>;
 
+		try {
+			this.configureWorld(ecspresso);
+		} catch (error) {
+			// No world is returned, so release earlier successful installations too.
+			throw new PluginInstallationError(error, ecspresso.dispose());
+		}
+
+		return ecspresso as unknown as ECSpresso<
+			FinalizeBuiltinResources<Cfg, [AssetGroupNames] extends [never] ? string : AssetGroupNames>,
+			[Labels] extends [never] ? string : Labels,
+			[Groups] extends [never] ? string : Groups,
+			[AssetGroupNames] extends [never] ? string : AssetGroupNames,
+			[ReactiveQueryNames] extends [never] ? string : ReactiveQueryNames
+		>;
+	}
+
+	private configureWorld(ecspresso: ECSpresso<Cfg>): void {
 		// Opt-out flips the default from track-all (null bitmap) to track-none
 		// (empty bitmap) before plugins install. Plugin `changed:` filters that
 		// auto-subscribe still register on top, so legitimate consumers keep
@@ -361,13 +379,5 @@ export class ECSpressoBuilder<
 		if (this._fixedDt !== null) {
 			ecspresso._setFixedDt(this._fixedDt);
 		}
-
-		return ecspresso as unknown as ECSpresso<
-			FinalizeBuiltinResources<Cfg, [AssetGroupNames] extends [never] ? string : AssetGroupNames>,
-			[Labels] extends [never] ? string : Labels,
-			[Groups] extends [never] ? string : Groups,
-			[AssetGroupNames] extends [never] ? string : AssetGroupNames,
-			[ReactiveQueryNames] extends [never] ? string : ReactiveQueryNames
-		>;
 	}
 }

@@ -78,6 +78,8 @@ export class SystemBuilder<
 			after: this._after,
 		};
 
+		if (this._resourceKeys) system._resourceKeys = this._resourceKeys;
+
 		if (Object.keys(this.singletons).length > 0) {
 			system.entitySingletons = this.singletons as Record<string, QueryDefinition<Cfg['components']>>;
 		}

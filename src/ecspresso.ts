@@ -6,7 +6,8 @@ import ScreenManager from "./screen-manager";
 import ReactiveQueryManager, { type ReactiveQueryDefinition } from "./reactive-query-manager";
 import CommandBuffer from "./command-buffer";
 import type { System, SystemPhase, FilteredEntity, Entity, QueryDefinition, RemoveEntityOptions, HierarchyEntry, HierarchyIteratorOptions } from "./types";
-import type { Plugin, PluginCleanup } from "./plugin";
+import type { Plugin } from "./plugin";
+import { type Installation, PluginInstallationError, registrationView, removalOrder } from './plugin-lifetime';
 import {
 	type SystemDefaults,
 	type SystemRegistrar,
@@ -142,12 +143,13 @@ export default class ECSpresso<
 	private _phaseSystems: Record<SystemPhase, Array<System<Cfg, any, any>>> = {
 		preUpdate: [], fixedUpdate: [], update: [], postUpdate: [], render: [],
 	};
-	/** Track installed plugins to prevent duplicates*/
-	private _installedPlugins: Set<string> = new Set();
-	/** Per-plugin disposers registered via the install function's second arg */
-	private _pluginCleanups: Map<string, Array<PluginCleanup>> = new Map();
-	/** Defaults applied to systems created via addSystem during a plugin's install */
-	private _currentSystemDefaults: SystemDefaults<Cfg> | undefined;
+	private readonly _plugins = new Map<string, Installation<Cfg>>();
+	private readonly _removingPlugins = new Map<string, { owner: Installation<Cfg>; completion: Promise<void> }>();
+	private readonly _owners = new WeakMap<object, Installation<Cfg>>();
+	private readonly _resourceOwners = new Map<keyof Cfg['resources'], Installation<Cfg>>();
+	private readonly _queryOwners = new Map<string, Installation<Cfg>>();
+	/** Set for one synchronous registration call, never across an await. */
+	private _registering?: Installation<Cfg>;
 	/** Entity IDs scoped to a specific screen — removed on that screen's exit */
 	private _screenScopedEntities: Map<string, Set<number>> = new Map();
 	/** Reverse index: entity ID -> scope screen name, for O(1) cleanup on remove */
@@ -249,6 +251,17 @@ export default class ECSpresso<
 		this._cleanupControl = createCleanupControl(() => this.dispose());
 		this._resourceManager = new ResourceManager<Cfg['resources'], ECSpresso<Cfg>>(
 			() => this.dispose(),
+			(key, error) => {
+				const owner = this._resourceOwners.get(key);
+				if (owner) return this._failedInitialization(owner, error);
+				throw error;
+			},
+			key => this._resourceOwners.get(key)?.view,
+			(key, error) => {
+				const owner = this._resourceOwners.get(key);
+				if (!owner || owner.closing) return error;
+				return new PluginInstallationError(error, this._removeInstallation(owner, true));
+			},
 		);
 		this._reactiveQueryManager = new ReactiveQueryManager<Cfg, ReactiveQueryNames>(this._entityManager, this);
 		this._commandBuffer = new CommandBuffer<Cfg>(this);
@@ -373,7 +386,7 @@ export default class ECSpresso<
 	*/
 	addSystem(label: string): SystemBuilder<Cfg> {
 		this._assertActive('register a system');
-		return this._createSystemBuilder(label, this._currentSystemDefaults);
+		return this._createSystemBuilder(label, this._registering?.defaults);
 	}
 
 	/**
@@ -383,21 +396,28 @@ export default class ECSpresso<
 	systemScope(defaults: SystemDefaults<Cfg>): SystemRegistrar<Cfg> {
 		this._assertActive('create a system scope');
 		const capturedDefaults = copySystemDefaults(defaults);
+		const owner = this._registering;
 		return {
 			addSystem: (label) =>
-				this._createSystemBuilder(label, capturedDefaults),
+				this._createSystemBuilder(label, capturedDefaults, owner),
 		};
 	}
 
 	private _createSystemBuilder(
 		label: string,
 		defaults?: SystemDefaults<Cfg>,
+		owner = this._registering,
 	): SystemBuilder<Cfg> {
 		this._assertActive('register a system');
 		const builder = new SystemBuilder<Cfg>(label, defaults);
-		this._pendingFinalizers.push(() => {
-			return builder._createSystemObject();
-		});
+		if (owner?.closing) throw new Error(`Plugin '${owner.id}' is closing`);
+		const finalize = () => {
+			const system = builder._createSystemObject();
+			if (owner) this._owners.set(system, owner);
+			return system;
+		};
+		if (owner) this._owners.set(finalize, owner);
+		this._pendingFinalizers.push(finalize);
 		return builder;
 	}
 
@@ -785,9 +805,9 @@ export default class ECSpresso<
 
 		for (const system of this._systems) {
 			if (this._lifecycleState !== 'active') return;
-			if (this._systemsInitialized.has(system)) continue;
+			if (this._systemsInitialized.has(system) || !this._systemLastSeqs.has(system)) continue;
 			this._systemsInitialized.add(system);
-			await system.onInitialize?.(this);
+			await this._initializeSystem(system);
 		}
 		if (this._lifecycleState !== 'active') return;
 		this._initializeFired = true;
@@ -938,6 +958,12 @@ export default class ECSpresso<
 		const detachResult = this._detachSystemSafely(system);
 		if (detachResult instanceof Promise) {
 			this._trackSystemDetach(detachResult, system.label);
+			const owner = this._owners.get(system);
+			if (owner) {
+				owner.pending.add(detachResult);
+				const settled = () => owner.pending.delete(detachResult);
+				void detachResult.then(settled, settled);
+			}
 		}
 
 		return true;
@@ -965,6 +991,37 @@ export default class ECSpresso<
 		this._systemLastSeqs.delete(system);
 		this._entityEnterTracking.delete(system);
 		this._systemsInitialized.delete(system);
+	}
+
+	private _initializeSystem(system: (typeof this._systems)[number]): void | Promise<void> {
+		if (!system.onInitialize) return;
+		const owner = this._owners.get(system);
+		if (!owner) return system.onInitialize(this);
+		try {
+			const result = system.onInitialize(owner.view);
+			if (!(result instanceof Promise)) return;
+			owner.pending.add(result);
+			return result.then(
+				() => { owner.pending.delete(result); },
+				error => {
+					owner.pending.delete(result);
+					return this._failedInitialization(owner, error);
+				},
+			);
+		} catch (error) {
+			return this._failedInitialization(owner, error);
+		}
+	}
+
+	private async _failedInitialization(owner: Installation<Cfg>, error: unknown): Promise<never> {
+		if (!owner.closing && this._lifecycleState === 'active') {
+			try {
+				await this._removeInstallation(owner, true);
+			} catch (rollbackError) {
+				throw new AggregateError([error, rollbackError], 'Plugin initialization and rollback failed');
+			}
+		}
+		throw error;
 	}
 
 	private _trackSystemInitialization(result: Promise<void>, label: string): void {
@@ -1075,14 +1132,12 @@ export default class ECSpresso<
 	}
 
 	private _runPluginCleanups(errors: unknown[]): void | Promise<void> {
-		const ids = Array.from(this._installedPlugins).reverse();
-		this._installedPlugins.clear();
-		const cleanups = ids.flatMap(id => {
-			const disposers = this._pluginCleanups.get(id);
-			this._pluginCleanups.delete(id);
-			return disposers === undefined
-				? []
-				: [...disposers].reverse().map(disposer => ({ id, disposer }));
+		const plugins = Array.from(this._plugins.values()).reverse();
+		this._plugins.clear();
+		const cleanups = plugins.flatMap(plugin => {
+			plugin.closing = true;
+			plugin.cleanupStarted = true;
+			return plugin.cleanups.reverse().map(disposer => ({ id: plugin.id, disposer }));
 		});
 
 		const runRemaining = (startIndex: number): void | Promise<void> => {
@@ -1150,6 +1205,9 @@ export default class ECSpresso<
 					changedIdx.push(em.getOrAssignComponentIdx(name));
 				}
 				query._changedIdx = changedIdx;
+				this._owners.get(system)?.disconnect.push(() => {
+					for (const idx of changedIdx) em.unsubscribeChanged(idx);
+				});
 			}
 			const mutates = query.mutates;
 			if (mutates && mutates.length > 0) {
@@ -1210,7 +1268,7 @@ export default class ECSpresso<
 		// disposal cannot finish while a late initializer is still running.
 		if (this._initializeFired && !this._systemsInitialized.has(system)) {
 			this._systemsInitialized.add(system);
-			const result = system.onInitialize?.(this);
+			const result = this._initializeSystem(system);
 			if (result instanceof Promise) {
 				this._trackSystemInitialization(result, system.label);
 			}
@@ -1236,7 +1294,13 @@ export default class ECSpresso<
 			throw new Error(`Resource '${String(key)}' not found. Available resources: [${this.getResourceKeys().map(k => String(k)).join(', ')}]`);
 		}
 
-		return this._resourceManager.get(key, this);
+		try {
+			return this._resourceManager.get(key, this);
+		} catch (error) {
+			const owner = this._resourceOwners.get(key);
+			if (!owner || owner.closing || this._lifecycleState !== 'active') throw error;
+			throw new PluginInstallationError(error, this._removeInstallation(owner, true));
+		}
 	}
 
 	/**
@@ -1261,7 +1325,7 @@ export default class ECSpresso<
 	tryGetResource(key: string): unknown {
 		const k = key as keyof Cfg['resources'];
 		if (!this._resourceManager.has(k)) return undefined;
-		return this._resourceManager.get(k, this);
+		return this.getResource(k);
 	}
 
 	/**
@@ -1281,7 +1345,11 @@ export default class ECSpresso<
 			| ResourceDirectValue<Cfg['resources'][K]>
 	): this {
 		this._assertActive('register a resource');
+		const owner = this._registering;
+		if ((owner || this._resourceOwners.has(key)) && this.hasResource(key)) throw new Error(`Resource '${String(key)}' already registered`);
 		this._resourceManager.add(key, resource);
+		if (owner) this._resourceOwners.set(key, owner);
+		else this._resourceOwners.delete(key);
 		return this;
 	}
 
@@ -1291,6 +1359,7 @@ export default class ECSpresso<
 		* @returns True if the resource was removed, false if it didn't exist
 	*/
 	removeResource<K extends keyof Cfg['resources']>(key: K): boolean {
+		this._resourceOwners.delete(key);
 		return this._resourceManager.remove(key);
 	}
 
@@ -1785,7 +1854,7 @@ export default class ECSpresso<
 		* Get all installed plugin IDs
 	*/
 	get installedPlugins(): string[] {
-		return Array.from(this._installedPlugins);
+		return Array.from(this._plugins.keys());
 	}
 
 	// Getters for the internal managers
@@ -1919,7 +1988,19 @@ export default class ECSpresso<
 		callback: (ctx: { value: Cfg['components'][K]; entityId: number }) => void
 	): void {
 		this._assertActive('register a component disposer');
+		const owner = this._registering;
+		const callbacks = this._entityManager.getDisposeCallbacks();
+		if (owner && callbacks.has(componentName)) throw new Error(`Disposer for '${String(componentName)}' already registered`);
 		this._entityManager.registerDispose(componentName, callback);
+		if (!owner) return;
+		owner.validate.push(() => {
+			if (callbacks.get(componentName) === callback && this._entityManager.getEntitiesWithQuery([componentName]).length) {
+				throw new Error(`Live '${String(componentName)}' components still need plugin '${owner.id}'`);
+			}
+		});
+		owner.disconnect.push(() => {
+			if (callbacks.get(componentName) === callback) this._entityManager.retireDisposer(componentName);
+		});
 	}
 
 	// ==================== Required Components ====================
@@ -1956,8 +2037,14 @@ export default class ECSpresso<
 
 		this._checkRequiredCycle(trigger, required);
 
-		existing.push({ component: required, factory: factory as (triggerValue: unknown) => unknown });
+		const rule = { component: required, factory: factory as (triggerValue: unknown) => unknown };
+		existing.push(rule);
 		this._requiredComponents.set(trigger, existing);
+		this._registering?.disconnect.push(() => {
+			const index = existing.indexOf(rule);
+			if (index !== -1) existing.splice(index, 1);
+			if (!existing.length) this._requiredComponents.delete(trigger);
+		});
 	}
 
 	/**
@@ -2021,6 +2108,16 @@ export default class ECSpresso<
 		definition: ReactiveQueryDefinition<Cfg, WithComponents, WithoutComponents, OptionalComponents>
 	): void {
 		this._assertActive('register a reactive query');
+		const owner = this._registering;
+		if (owner) {
+			if (this._reactiveQueryManager.hasQuery(name)) throw new Error(`Reactive query '${name}' already registered`);
+			this._queryOwners.set(name, owner);
+			owner.disconnect.push(() => {
+				if (this._queryOwners.get(name) === owner) this.removeReactiveQuery(name);
+			});
+		} else {
+			this._queryOwners.delete(name);
+		}
 		this._reactiveQueryManager.addQuery(name, definition);
 	}
 
@@ -2030,6 +2127,7 @@ export default class ECSpresso<
 	 * @returns true if the query existed and was removed, false otherwise
 	 */
 	removeReactiveQuery(name: ReactiveQueryNames): boolean {
+		this._queryOwners.delete(name);
 		return this._reactiveQueryManager.removeQuery(name);
 	}
 
@@ -2417,6 +2515,9 @@ export default class ECSpresso<
 	_registerAsset(key: string, definition: AssetDefinition<unknown>): void {
 		this._assertActive('register an asset');
 		this._pendingPluginAssets.push([key, definition]);
+		this._registering?.disconnect.push(() => {
+			this._pendingPluginAssets = this._pendingPluginAssets.filter(entry => entry[1] !== definition);
+		});
 	}
 
 	/**
@@ -2426,6 +2527,9 @@ export default class ECSpresso<
 	_registerScreen(name: string, definition: ScreenDefinition<any, any>): void {
 		this._assertActive('register a screen');
 		this._pendingPluginScreens.push([name, definition]);
+		this._registering?.disconnect.push(() => {
+			this._pendingPluginScreens = this._pendingPluginScreens.filter(entry => entry[1] !== definition);
+		});
 	}
 
 	/**
@@ -2464,62 +2568,192 @@ export default class ECSpresso<
 	 */
 	_installPluginUnchecked(plugin: Plugin<WorldConfig, WorldConfig, string, string, string, string>): this {
 		this._assertActive('install a plugin');
-		if (this._installedPlugins.has(plugin.id)) {
+		const parent = this._registering;
+		if (this._removingPlugins.has(plugin.id)) {
+			throw new Error(`Plugin '${plugin.id}' is still being removed`);
+		}
+		const existing = this._plugins.get(plugin.id);
+		if (existing) {
+			if (parent) parent.dependencies.add(plugin.id);
+			else existing.independent = true;
 			return this;
 		}
-		this._installedPlugins.add(plugin.id);
-		const disposers: Array<PluginCleanup> = [];
-		this._pluginCleanups.set(plugin.id, disposers);
-		const onCleanup = (fn: PluginCleanup) => {
-			disposers.push(fn);
-		};
-		const previousDefaults = this._currentSystemDefaults;
-		this._currentSystemDefaults = plugin.systemDefaults as SystemDefaults<Cfg> | undefined;
-		try {
-			plugin.install(this as unknown as ECSpresso<WorldConfig>, onCleanup);
-		} finally {
-			this._currentSystemDefaults = previousDefaults;
+
+		for (const id of plugin.dependencies ?? []) {
+			if (!this._plugins.has(id)) throw new Error(`Plugin '${plugin.id}' requires '${id}'`);
 		}
-		return this;
+		const owner: Installation<Cfg> = {
+			id: plugin.id, independent: !parent, closing: false, cleanupStarted: false,
+			defaults: plugin.systemDefaults as SystemDefaults<Cfg> | undefined,
+			dependencies: new Set(plugin.dependencies),
+			cleanups: [], disconnect: [], validate: [], pending: new Set(), view: this,
+		};
+		owner.view = registrationView(this, register => {
+			if (owner.closing) throw new Error(`Plugin '${owner.id}' is closing`);
+			const previous = this._registering;
+			this._registering = owner;
+			try {
+				return register();
+			} finally {
+				this._registering = previous;
+			}
+		}, owner.disconnect);
+		this._plugins.set(owner.id, owner);
+		try {
+			plugin.install(owner.view as unknown as ECSpresso<WorldConfig>, fn => {
+				if (owner.cleanupStarted) throw new Error(`Plugin '${owner.id}' cleanup has started`);
+				owner.cleanups.push(fn);
+			});
+			parent?.dependencies.add(plugin.id);
+			return this;
+		} catch (error) {
+			const rollback = this._removingPlugins.get(owner.id)?.completion ?? this._removeInstallation(owner, true);
+			if (parent) {
+				parent.pending.add(rollback);
+				const settled = () => parent.pending.delete(rollback);
+				void rollback.then(settled, settled);
+			}
+			throw new PluginInstallationError(error, rollback);
+		}
 	}
 
 	/**
-	 * Uninstall a previously installed plugin by id. Runs registered cleanup
-	 * disposers in reverse order and removes the plugin from `installedPlugins`.
-	 * Returns `true` if the plugin was installed (and has now been removed),
-	 * `false` if no plugin with that id was installed.
-	 *
-	 * Disposers that throw are caught and logged via `console.warn` so a single
-	 * failing disposer does not prevent later ones from running.
+	 * Stop the installation's callbacks and await detach, cleanup and resource
+	 * release. Reject before removal if a surviving user needs this installation.
+	 * Returns false when the plugin is absent. Concurrent calls join teardown.
 	 */
-	uninstallPlugin(id: string): boolean {
-		if (!this._installedPlugins.has(id)) {
-			return false;
+	async uninstallPlugin(id: string): Promise<boolean> {
+		const pending = this._removingPlugins.get(id);
+		if (pending) {
+			await pending.completion;
+			return true;
 		}
-		const disposers = this._pluginCleanups.get(id);
-		this._pluginCleanups.delete(id);
-		this._installedPlugins.delete(id);
-		if (disposers) {
-			for (let i = disposers.length - 1; i >= 0; i--) {
-				const fn = disposers[i];
-				if (!fn) continue;
-				try {
-					const result = fn(this._cleanupControl);
-					if (result instanceof Promise) {
-						const pending = result.catch((error: unknown) => {
-							console.warn(`Plugin '${id}' cleanup threw:`, error);
-							this._completedPluginCleanupErrors.push(error);
-						});
-						this._pendingPluginCleanups.add(pending);
-						void pending.then(() => this._pendingPluginCleanups.delete(pending));
-					}
-				} catch (error) {
-					console.warn(`Plugin '${id}' cleanup threw:`, error);
-					this._completedPluginCleanupErrors.push(error);
+		const owner = this._plugins.get(id);
+		if (!owner) return false;
+		await this._removeInstallation(owner, false);
+		return true;
+	}
+
+	private _removeInstallation(root: Installation<Cfg>, rollback: boolean): Promise<void> {
+		const order = removalOrder(root, this._plugins, rollback);
+		const removing = new Set(order);
+		const owned = (item: object) => {
+			const owner = this._owners.get(item);
+			return owner !== undefined && removing.has(owner);
+		};
+		const systems = this._systems.filter(owned);
+		const remaining = this._systems.filter(system => !owned(system));
+		const pending = this._pendingFinalizers.filter(finalize => !owned(finalize));
+		const keys = this.getResourceKeys().filter(key => {
+			const owner = this._resourceOwners.get(key);
+			return owner !== undefined && removing.has(owner);
+		});
+		if (!rollback) {
+			for (const { owner } of this._removingPlugins.values()) {
+				if (order.some(provider => owner.dependencies.has(provider.id))) {
+					throw new Error(`Plugin '${owner.id}' is still being removed and needs its providers`);
+				}
+			}
+			const surviving = [...remaining, ...pending.map(finalize => finalize())];
+			buildSystemSchedule(surviving);
+			for (const key of keys) {
+				if (surviving.some(system => system._resourceKeys?.some(required => required === key))
+					|| this.getResourceKeys().some(other => !keys.includes(other)
+						&& this._resourceManager.getDependencies(other).some(required => required === key))) {
+					throw new Error(`Resource '${String(key)}' is still required`);
 				}
 			}
 		}
-		return true;
+
+		// Publish the barrier before invoking user code, including a cleanup that
+		// immediately requests full world disposal.
+		const completion = createDeferred<void>();
+		for (const owner of order) {
+			owner.closing = true;
+			this._plugins.delete(owner.id);
+			this._removingPlugins.set(owner.id, { owner, completion: completion.promise });
+		}
+		for (const key of keys) {
+			const initializing = this._resourceManager.pendingInitialization(key);
+			if (initializing) this._resourceOwners.get(key)?.pending.add(initializing);
+		}
+		const joined = completion.promise.catch((error: unknown) => {
+			this._completedPluginCleanupErrors.push(error);
+		});
+		this._pendingPluginCleanups.add(joined);
+		void joined.then(() => this._pendingPluginCleanups.delete(joined));
+		const errors: unknown[] = [];
+		for (const finalize of this._pendingFinalizers) {
+			if (!owned(finalize)) continue;
+			try {
+				systems.push(finalize());
+			} catch (error) {
+				errors.push(error);
+			}
+		}
+		this._pendingFinalizers = pending;
+		this._systems = remaining;
+		this._scheduleDirty = true;
+		for (const system of systems) {
+			this._forgetSystem(system);
+			for (const off of this._systemEventUnsubscribers.get(system) ?? []) off();
+			this._systemEventUnsubscribers.delete(system);
+		}
+		for (const owner of order) {
+			for (const disconnect of owner.disconnect.reverse()) {
+				try {
+					disconnect();
+				} catch (error) {
+					errors.push(error);
+				}
+			}
+		}
+
+		const release = async () => {
+			for (const owner of order) await this._releasePlugin(owner, systems, errors);
+			await this._resourceManager.releaseOwned(keys.filter(key => {
+				const owner = this._resourceOwners.get(key);
+				return owner !== undefined && removing.has(owner);
+			}), errors, this);
+			for (const key of keys) {
+				const owner = this._resourceOwners.get(key);
+				if (owner && removing.has(owner)) this._resourceOwners.delete(key);
+			}
+			if (errors.length) throw aggregateErrors(errors, `Failed to remove plugin '${root.id}'`);
+		};
+		void release().finally(() => {
+			for (const owner of order) this._removingPlugins.delete(owner.id);
+		}).then(completion.resolve, completion.reject);
+		return completion.promise;
+	}
+
+	private async _releasePlugin(
+		owner: Installation<Cfg>,
+		systems: typeof this._systems,
+		errors: unknown[],
+	): Promise<void> {
+		if (owner.pending.size) {
+			const results = await Promise.allSettled(owner.pending);
+			for (const result of results) if (result.status === 'rejected') errors.push(result.reason);
+		}
+		for (const system of systems) {
+			if (this._owners.get(system) !== owner) continue;
+			try {
+				const result = this._detachSystem(system);
+				if (result instanceof Promise) await result;
+			} catch (error) {
+				errors.push(error);
+			}
+		}
+		owner.cleanupStarted = true;
+		for (const cleanup of owner.cleanups.reverse()) {
+			try {
+				const result = cleanup(this._cleanupControl);
+				if (result instanceof Promise) await result;
+			} catch (error) {
+				errors.push(error);
+			}
+		}
 	}
 
 	/**
@@ -2554,13 +2788,8 @@ export default class ECSpresso<
 		const errors: unknown[] = [];
 		const initialization = this._initializePromise;
 
-		// Plugin cleanup remains synchronous up to the first awaited system/resource
-		// disposer, preserving access to the world during teardown.
-		await this._runPluginCleanups(errors);
-		await Promise.all(this._pendingPluginCleanups);
-		errors.push(...this._completedPluginCleanupErrors);
-		this._completedPluginCleanupErrors = [];
-
+		// Let in-flight initializers register compensation for work they already
+		// started. Keep the synchronous cleanup path when there is no work to drain.
 		if (initialization) {
 			try {
 				await initialization;
@@ -2568,8 +2797,21 @@ export default class ECSpresso<
 				errors.push(error);
 			}
 		}
-		await Promise.all(Array.from(this._pendingSystemInitializations));
-		this._pendingSystemInitializations.clear();
+		if (this._pendingSystemInitializations.size) {
+			await Promise.all(this._pendingSystemInitializations);
+			this._pendingSystemInitializations.clear();
+		}
+		const pendingFactories = this.getResourceKeys().flatMap(key => {
+			const pending = this._resourceManager.pendingInitialization(key);
+			return pending ? [pending] : [];
+		});
+		if (pendingFactories.length) await Promise.allSettled(pendingFactories);
+		// An uninstall already in progress may still need another plugin's
+		// resources or callbacks. Drain it before releasing those providers.
+		if (this._pendingPluginCleanups.size) await Promise.all(this._pendingPluginCleanups);
+		await this._runPluginCleanups(errors);
+		errors.push(...this._completedPluginCleanupErrors);
+		this._completedPluginCleanupErrors = [];
 		await this._detachPendingSystems(errors);
 		await this._detachAllSystems(errors);
 		await this._awaitPendingSystemDetaches(errors);
@@ -2601,6 +2843,8 @@ export default class ECSpresso<
 			errors.push(error);
 		}
 		this._resourceManager.clear();
+		this._resourceOwners.clear();
+		this._queryOwners.clear();
 
 		if (this._screenExitUnsubscribe) {
 			this._screenExitUnsubscribe();
