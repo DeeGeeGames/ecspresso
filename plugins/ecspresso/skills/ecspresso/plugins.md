@@ -24,12 +24,8 @@ interface MyResources {
 const physicsPlugin = definePlugin('physics')
   .withComponentTypes<MyComponents>()
   .withResourceTypes<MyResources>()
-  .install((world, onCleanup) => {
+  .install(world => {
     world.addResource('gravity', { value: 9.8 });
-
-    // Register any long-lived subscriptions or listeners with onCleanup so
-    // they tear down when the plugin is uninstalled or the world disposed.
-    onCleanup(world.onScreenExit('playing', ({ ecs }) => { /* ... */ }));
 
     world.addSystem('applyVelocity')
       .addQuery('moving', {

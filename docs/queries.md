@@ -5,11 +5,20 @@
 Extract entity types from queries to create reusable helper functions:
 
 ```typescript
-import { createQueryDefinition, QueryResultEntity } from 'ecspresso';
+import ECSpresso, { createQueryDefinition, type QueryResultEntity } from 'ecspresso';
+
+interface Components {
+  position: { x: number; y: number };
+  velocity: { x: number; y: number };
+  frozen: boolean;
+}
+
+const world = ECSpresso.create().withComponentTypes<Components>().build();
 
 // Create reusable query definitions
-const movingQuery = createQueryDefinition<Components>({
+const movingQuery = createQueryDefinition({
   with: ['position', 'velocity'],
+  mutates: ['position'],
   without: ['frozen']
 });
 
@@ -30,6 +39,10 @@ world.addSystem('movement')
     }
   });
 ```
+
+The helper can update `position` because the query declares it in `mutates`.
+Removing that declaration makes the write a type error. For conditional
+writes, see [Migrating system writes](./systems.md#migrating-system-writes).
 
 ## Reactive Queries
 

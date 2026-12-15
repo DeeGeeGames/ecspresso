@@ -31,8 +31,10 @@ automatically taking keyboard focus. Failed loads offer a retry button. The
 editor uses Monaco 0.55.1's TypeScript 5.9.3 worker; the tested compiler baseline
 is TypeScript 6. Both check the actual game without callback type annotations.
 Completions, hovers, and diagnostics use the real declarations. Unqueried
-components remain optional, `without` excludes them, and readonly mutation
-checking is shallow.
+components remain optional and `without` excludes them. System query data,
+including nested properties, is readonly unless the query declares the
+required component in `mutates`. Methods and shared aliases still need
+explicit write tracking.
 
 Edited code runs in a dedicated classic worker created inside an opaque
 sandboxed iframe. The parent owns drawing and input. A heartbeat timeout

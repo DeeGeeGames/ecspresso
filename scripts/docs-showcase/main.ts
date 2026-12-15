@@ -146,7 +146,7 @@ Array.from(document.querySelectorAll('button[data-task]')).forEach(function (nod
 		const copy: Record<string, string> = {
 			movement: 'Change speed: 160 to 240. Run, focus the game, and feel the difference. Explore suggestions inside the query and hover over position.',
 			health: 'Health is optional in the movement query. Inspect its type, then add health to with to make it required. Use without to exclude it explicitly.',
-			mutation: 'Position is writable; velocity has shallow readonly fields. Try velocity.x = 20, then add velocity to mutates to permit the write.',
+			mutation: 'Only position is declared writable. Velocity is readonly by default. Try velocity.x = 20, then add velocity to mutates to permit the write.',
 		};
 		element('task-description').textContent = copy[task] ?? '';
 	});

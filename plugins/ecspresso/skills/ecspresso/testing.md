@@ -4,8 +4,8 @@ Use validation proportional to the changed boundary.
 
 ## Validation layers
 
-- Typechecking validates API use, inference, and the shallow access constraints
-  created by declarations such as `mutates`.
+- Typechecking validates API use, inference, and readonly query access, including
+  nested data and the required writes declared in `mutates`.
 - Small-world simulation validates behavior, ordering, change propagation,
   events, and structural commands.
 - Rendered observation checks the presentation adapter in the relevant game state.

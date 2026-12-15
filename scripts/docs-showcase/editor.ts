@@ -125,7 +125,7 @@ export async function createEditor(runner: Runner, assets: Awaited<ReturnType<ty
 		edits.set(state.task, model.getValue()); state.task = task;
 		const presets: Record<string, string> = {
 			movement: source,
-			health: source.replace('const { position } = entity.components;', '// Health is optional here. Add health to with to require it.\n\t\t\t\tif (entity.components.health) {\n\t\t\t\t\tentity.components.health.value += 0;\n\t\t\t\t}\n\t\t\t\tconst { position } = entity.components;'),
+			health: source.replace('const { position } = entity.components;', '// Health is optional here. Add health to with to require it.\n\t\t\t\tconst health = entity.components.health;\n\t\t\t\tif (health && health.value <= 0) return;\n\t\t\t\tconst { position } = entity.components;'),
 			mutation: source.replace('const { position } = entity.components;', '// Try uncommenting this write, then add velocity to mutates:\n\t\t\t\t// entity.components.velocity.x = 20;\n\t\t\t\tconst { position } = entity.components;'),
 		};
 		model.setValue(edits.get(task) ?? presets[task] ?? source);
