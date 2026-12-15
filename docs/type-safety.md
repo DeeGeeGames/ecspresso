@@ -18,6 +18,7 @@ world.addSystem('example')
   .setProcess(({ queries }) => {
     for (const entity of queries.moving) {
       entity.components.position.x;   // ✅ guaranteed
+      entity.components.position.x++; // ❌ requires mutates: ['position']
       entity.components.health.value; // ❌ not in query
     }
   });

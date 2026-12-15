@@ -19,7 +19,7 @@ const physicsPlugin = definePlugin('physics')
   .withResourceTypes<PhysicsResources>()
   .install((world) => {
     world.addSystem('applyVelocity')
-      .addQuery('moving', { with: ['position', 'velocity'] })
+      .addQuery('moving', { with: ['position', 'velocity'], mutates: ['position'] })
       .setProcess(({ queries, dt }) => {
         for (const entity of queries.moving) {
           entity.components.position.x += entity.components.velocity.x * dt;
@@ -28,7 +28,7 @@ const physicsPlugin = definePlugin('physics')
       });
 
     world.addSystem('applyGravity')
-      .addQuery('falling', { with: ['velocity'] })
+      .addQuery('falling', { with: ['velocity'], mutates: ['velocity'] })
       .setProcess(({ queries, dt, ecs }) => {
         const gravity = ecs.getResource('gravity');
         for (const entity of queries.falling) {

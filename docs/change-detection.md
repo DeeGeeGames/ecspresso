@@ -1,6 +1,6 @@
 # Change Detection
 
-ECSpresso tracks component changes using a per-system monotonic sequence. Each *recorded* `markChanged` call increments a global counter and stamps the component with a unique sequence number. Each system tracks the highest sequence it has seen; on its next execution, it only processes marks with a sequence greater than its last-seen value. This means each mark is processed exactly once per system, and marks expire after a single update cycle.
+ECSpresso tracks component changes using a per-system monotonic sequence. Each *recorded* `markChanged` call increments a global counter and stamps the component with a unique sequence number. Each system tracks the highest sequence it has seen; on its next execution, it only processes marks with a sequence greater than its last-seen value. Multiple marks for one entity can produce a single match. Each system observes changes independently, including after a pause.
 
 ## Subscription Model (Auto-Derived)
 
@@ -23,7 +23,12 @@ This installs an empty subscription bitmap. Plugin systems that declare `changed
 
 ## Marking Changes
 
-Components are automatically marked as changed when added via `spawn()`, `addComponent()`, or `addComponents()`. For in-place mutations, call `markChanged` explicitly:
+Components are automatically marked as changed when added via `spawn()`, `addComponent()`, or `addComponents()`. System queries are readonly by default. Declare required writes with
+`mutates` to mark every match, or use `mutateComponent` for a selected entity.
+Both paths publish marks on no-ops and exceptions so downstream readers can
+observe partial writes. See [system write rules](./systems.md#migrating-system-writes).
+
+For direct access outside a system query, mark in-place mutations explicitly.
 
 ```typescript
 const position = world.entityManager.getComponent(entity.id, 'position');
@@ -41,7 +46,8 @@ Add `changed` to a query definition to filter entities to only those whose speci
 world.addSystem('render-sync')
   .addQuery('moved', {
     with: ['position', 'sprite'],
-    changed: ['position'],  // Only entities whose position changed this tick
+    changed: ['position'],  // Marked since this system last ran
+    mutates: ['sprite'],
   })
   .setProcess(({ queries }) => {
     for (const entity of queries.moved) {
@@ -57,8 +63,8 @@ When multiple components are listed in `changed`, entities matching **any** of t
 - Marks made between updates are visible to all systems on the next update
 - Spawn auto-marks are visible on the first update
 - Marks from earlier phases are visible to later phases within the same frame
-- Within a phase, a higher-priority system's marks are visible to lower-priority systems
-- Each mark is processed exactly once per system (single-update expiry)
+- Within a phase, earlier systems publish marks for later systems in execution order
+- A paused consumer retains its observation threshold until it runs again
 
 For manual change detection outside of system queries:
 

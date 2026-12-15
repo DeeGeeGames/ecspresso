@@ -31,6 +31,8 @@ All notable changes to ECSpresso are documented here. Format loosely follows [Ke
 - Declared and selective writes publish marks even when a callback throws.
   Built-in producers now report changes including timer progress and the
   final reset of `justFinished`. Reusable definitions keep world-local indices.
+- The README, guides, consumer skill and interactive editor now demonstrate
+  readonly query access and explicit writes.
 
 ## 0.25.0
 
