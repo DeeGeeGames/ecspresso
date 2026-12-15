@@ -1,3 +1,4 @@
+export { PluginInstallationError } from './plugin-lifetime';
 import ECSpresso from './ecspresso';
 import { SystemBuilder, type ProcessContext, type SystemDetachFn, type SystemLifecycleFn, type SystemProcessFn } from './system-builder';
 import { type Plugin, type BasePluginOptions, type PluginCleanup, type PluginCleanupRegistrar, definePlugin } from './plugin';

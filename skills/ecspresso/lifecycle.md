@@ -115,9 +115,11 @@ definePlugin('legend').install((world, onCleanup) => {
 
 Cleanup runs in reverse registration order when uninstalling the plugin or
 disposing the world. Cleanup functions may return promises. `await ecs.dispose()`
-waits for them and for system/resource teardown. Standalone
-`ecs.uninstallPlugin(id)` remains synchronous and does not remove systems or
-other registrations made by that plugin. Plugin cleanup, system detach, and
+waits for them and for system/resource teardown. Use
+`await ecs.uninstallPlugin(id)` for one installation. This detaches owned
+registrations and waits for cleanup before retry. See [plugins](plugins.md)
+for dependency checks, borrowed resources and failed installation rollback.
+Plugin cleanup, system detach, and
 resource disposal callbacks receive a `CleanupControl`. Call
 `cleanup.requestDisposal()` if a callback must initiate owner teardown; the
 request is non-blocking so it cannot wait on itself, including after an async

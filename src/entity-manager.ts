@@ -97,6 +97,8 @@ class EntityManager<ComponentTypes> {
 	 * Called when a component is removed (explicit removal, entity destruction, or replacement).
 	 */
 	private disposeCallbacks: Map<keyof ComponentTypes, (ctx: { value: unknown; entityId: number }) => void> = new Map();
+	/** Only allocated for failed installations with live component values. */
+	private retainedDisposers?: Map<keyof ComponentTypes, Map<number, (ctx: { value: unknown; entityId: number }) => void>>;
 	/**
 	 * Per-entity per-component change sequence tracking.
 	 * Flat storage: changeSeqs[entityId][componentIdx] = seq number when last changed.
@@ -117,6 +119,8 @@ class EntityManager<ComponentTypes> {
 	 * treated as 0 (not tracked).
 	 */
 	private _subscribedComponentIdx: Uint8Array | null = null;
+	private readonly changeSubscribers = new Map<number, number>();
+	private trackAllByDefault = true;
 	/**
 	 * Monotonic sequence counter for change detection.
 	 * Each markChanged call increments this and stamps the new value.
@@ -190,6 +194,19 @@ class EntityManager<ComponentTypes> {
 		return this.disposeCallbacks;
 	}
 
+	/** @internal Keep the old disposer only for values alive at rollback. */
+	retireDisposer(key: keyof ComponentTypes): void {
+		const dispose = this.disposeCallbacks.get(key);
+		if (!dispose) return;
+		this.disposeCallbacks.delete(key);
+		const ids = this.componentIndices.get(key);
+		if (!ids?.size) return;
+		this.retainedDisposers ??= new Map();
+		const retained = this.retainedDisposers.get(key) ?? new Map<number, typeof dispose>();
+		for (const id of ids) if (!retained.has(id)) retained.set(id, dispose);
+		this.retainedDisposers.set(key, retained);
+	}
+
 	/**
 	 * Invoke the dispose callback for a component, if registered.
 	 * Errors are caught and logged to prevent blocking removal.
@@ -199,8 +216,10 @@ class EntityManager<ComponentTypes> {
 		value: ComponentTypes[ComponentName],
 		entityId: number
 	): void {
-		const cb = this.disposeCallbacks.get(componentName);
+		const retained = this.retainedDisposers?.get(componentName);
+		const cb = retained?.get(entityId) ?? this.disposeCallbacks.get(componentName);
 		if (!cb) return;
+		if (retained?.delete(entityId) && !retained.size) this.retainedDisposers?.delete(componentName);
 		try {
 			cb({ value, entityId });
 		} catch (error) {
@@ -615,6 +634,7 @@ class EntityManager<ComponentTypes> {
 		this.addedCallbacks.clear();
 		this.removedCallbacks.clear();
 		this.disposeCallbacks.clear();
+		this.retainedDisposers = undefined;
 		this._afterComponentAddedHooks.length = 0;
 		this._afterEntityMutatedHooks.length = 0;
 		this._afterComponentRemovedHooks.length = 0;
@@ -642,6 +662,7 @@ class EntityManager<ComponentTypes> {
 		this._idxCache1Name = undefined;
 		this._idxCache1Idx = -1;
 		this._subscribedComponentIdx = null;
+		this.changeSubscribers.clear();
 		this._changeSeq = 0;
 		this.nextId = 1;
 	}
@@ -730,6 +751,20 @@ class EntityManager<ComponentTypes> {
 			this._subscribedComponentIdx = bitmap;
 		}
 		bitmap[idx] = 1;
+		this.changeSubscribers.set(idx, (this.changeSubscribers.get(idx) ?? 0) + 1);
+	}
+
+	/** @internal Release a registration without dropping other readers of the same component. */
+	unsubscribeChanged(idx: number): void {
+		const count = this.changeSubscribers.get(idx);
+		if (!count) return;
+		if (count > 1) {
+			this.changeSubscribers.set(idx, count - 1);
+			return;
+		}
+		this.changeSubscribers.delete(idx);
+		if (this._subscribedComponentIdx) this._subscribedComponentIdx[idx] = 0;
+		if (!this.changeSubscribers.size && this.trackAllByDefault) this._subscribedComponentIdx = null;
 	}
 
 	/**
@@ -740,6 +775,8 @@ class EntityManager<ComponentTypes> {
 	 */
 	disableChangeTracking(): void {
 		this.assertOpen('disable change tracking');
+		this.trackAllByDefault = false;
+		this.changeSubscribers.clear();
 		this._subscribedComponentIdx = new Uint8Array(0);
 	}
 

@@ -30,12 +30,17 @@ describe('complete world teardown', () => {
 			});
 		const world = ECSpresso.create().withPlugin(plugin).build();
 		await world.initialize();
-		world.uninstallPlugin('uninstalled');
+		const removal = world.uninstallPlugin('uninstalled');
 		const disposal = world.dispose();
 		await expectPending(disposal);
 		gate.resolve();
-		if (fail) await expect(disposal).rejects.toThrow('uninstall failed');
-		else await disposal;
+		if (fail) {
+			await expect(removal).rejects.toThrow('uninstall failed');
+			await expect(disposal).rejects.toThrow('uninstall failed');
+		} else {
+			await removal;
+			await disposal;
+		}
 		expect(calls).toEqual(['plugin', 'resource']);
 		await world.dispose();
 		expect(calls).toHaveLength(2);
@@ -46,9 +51,7 @@ describe('complete world teardown', () => {
 			onCleanup(async () => { throw new Error('earlier failure'); });
 		});
 		const world = ECSpresso.create().withPlugin(plugin).build();
-		world.uninstallPlugin('completed-failure');
-		await Promise.resolve();
-		await Promise.resolve();
+		await expect(world.uninstallPlugin('completed-failure')).rejects.toThrow('earlier failure');
 		await expect(world.dispose()).rejects.toThrow('earlier failure');
 	});
 

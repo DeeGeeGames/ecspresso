@@ -11,6 +11,15 @@ All notable changes to ECSpresso are documented here. Format loosely follows [Ke
 
 ### Breaking changes
 
+- Await `world.uninstallPlugin(id)` before reinstalling. It now returns
+  `Promise<boolean>`, disconnects owned registrations, rejects unsafe
+  removals and waits for cleanup. Declare runtime providers with
+  `.requires<Config>('provider-id')`. Missing resources follow the usual
+  `getResource` and `tryGetResource` rules.
+- Failed installation and builder setup throw `PluginInstallationError`.
+  Await its `rollback` promise before retrying. World initialization waits
+  for failed plugin rollback before rejecting. See the plugin guide for
+  ownership boundaries, borrowed objects and external cleanup.
 - System queries now expose readonly data and result arrays by default.
   Declare required writes with literal `mutates` keys or use `mutateComponent`
   for individual entities. Infer builder arguments from the query definition

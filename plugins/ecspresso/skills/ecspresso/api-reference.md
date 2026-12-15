@@ -352,15 +352,15 @@ definePlugin('legend').install((world, onCleanup) => {
   onCleanup(() => window.removeEventListener('keydown', onKey));
 });
 
-ecs.uninstallPlugin('legend');  // runs registered cleanups in reverse order
+await ecs.uninstallPlugin('legend');  // detach owned registrations and await cleanup
 await ecs.dispose();             // complete asynchronous world teardown
 ```
 
-`uninstallPlugin()` remains synchronous and only runs that plugin's registered
-cleanup callbacks; it does not remove systems or other registrations made by
-the plugin. If a standalone uninstall callback is asynchronous, the library
-observes and reports its rejection but the boolean-returning API does not wait
-for it. `await dispose()` runs all plugin cleanups, detaches all systems,
+`uninstallPlugin(id)` returns `Promise<boolean>`. Await removal before
+reinstalling. A missing ID resolves to `false`. Unsafe removal and cleanup
+failures reject. See [plugins](plugins.md) for the ownership contract.
+
+`await dispose()` runs all plugin cleanups, detaches all systems,
 including pending builders without initializing them, removes entities and
 commands, exits active screens, and disposes initialized resources in reverse
 dependency order. Lazy resources are not created for disposal. The promise

@@ -86,6 +86,10 @@ export default class ReactiveQueryManager<Cfg extends WorldConfig, QueryNames ex
 		return this._hasParentHasQueries;
 	}
 
+	hasQuery(name: QueryNames): boolean {
+		return this.queries.has(name);
+	}
+
 	/**
 	 * Add a reactive query
 	 * @param name Unique name for the query

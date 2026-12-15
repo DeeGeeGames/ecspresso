@@ -158,11 +158,12 @@ async function uninstalledPluginCleanup(): Promise<void> {
 		});
 	});
 	const world = ECSpresso.create().withPlugin(plugin).build();
-	world.uninstallPlugin('uninstalled-browser-plugin');
+	const removal = world.uninstallPlugin('uninstalled-browser-plugin');
 	const disposal = world.dispose();
 	await assertPending(disposal);
 	finish.resolve();
 	await settleWithin(disposal);
+	await removal;
 	assert(calls.length === 1, 'uninstalled cleanup was not joined');
 }
 

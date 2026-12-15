@@ -177,7 +177,12 @@ class ResourceManager<
 	/** Shallow snapshots; undefined means observation is waiting for initialization. */
 	private _observedSnapshots: Map<keyof ResourceTypes, Record<string, unknown> | undefined> = new Map();
 
-	constructor(private readonly requestOwnerDisposal?: () => Promise<unknown>) {}
+	constructor(
+		private readonly requestOwnerDisposal?: () => Promise<unknown>,
+		private readonly initializationFailed?: (key: keyof ResourceTypes, error: unknown) => Promise<never>,
+		private readonly ownerContext?: (key: keyof ResourceTypes) => Context | undefined,
+		private readonly lazyFailure?: (key: keyof ResourceTypes, error: unknown) => unknown,
+	) {}
 
 	private storeInitializedResource<K extends keyof ResourceTypes>(label: K, value: unknown): void {
 		this.resources.set(label, value);
@@ -218,7 +223,7 @@ class ResourceManager<
 
 		if (isFactoryWithDeps<ResourceTypes[K]>(resource)) {
 			// Factory with optional dependencies and/or onDispose
-			this.resourceFactories.set(label, resource.factory as (context: Context) => any | Promise<any>);
+			this.resourceFactories.set(label, resource.factory);
 			// Type guard narrows to default D=string; the call-site constraint ensures correctness
 			this.resourceDependencies.set(label, (resource.dependsOn ?? []) as readonly (keyof ResourceTypes & string)[]);
 			if (resource.onDispose) {
@@ -228,7 +233,7 @@ class ResourceManager<
 			storeValue(resource[RESOURCE_DIRECT]);
 		} else if (typeof resource === 'function') {
 			// Bare function → treat as factory (no dependencies)
-			this.resourceFactories.set(label, resource as (context: Context) => any | Promise<any>);
+			this.resourceFactories.set(label, resource);
 			this.resourceDependencies.set(label, []);
 		} else {
 			storeValue(resource);
@@ -277,7 +282,7 @@ class ResourceManager<
 
 		// Initialize the resource, passing the context
 		const context = args[0] as Context;
-		const initializedResource = factory(context);
+		const initializedResource = factory(this.ownerContext?.(label) ?? context);
 
 		// If it's not a Promise, store it immediately
 		if (!(initializedResource instanceof Promise)) {
@@ -294,9 +299,10 @@ class ResourceManager<
 						this.pendingInitializations.delete(label);
 					}
 				},
-				() => {
+				(error: unknown) => {
 					if (this.pendingInitializations.get(label) === initialization) {
 						this.pendingInitializations.delete(label);
+						this.lazyFailure?.(label, error);
 					}
 				},
 			);
@@ -404,7 +410,7 @@ class ResourceManager<
 		factory: (context: Context) => ResourceTypes[K] | Promise<ResourceTypes[K]>,
 		context: Context,
 	): Promise<void> {
-		const initializedResource = await factory(context);
+		const initializedResource = await factory(this.ownerContext?.(label) ?? context);
 		if (this.cleared) return;
 		this.storeInitializedResource(label, initializedResource);
 		this.resourceFactories.delete(label);
@@ -439,7 +445,12 @@ class ResourceManager<
 
 		// Initialize in order (sequentially to respect dependencies)
 		for (const key of sortedKeys) {
-			await this.initializeResource(key, ...args.slice(0, 1) as ContextArgs<Context>);
+			try {
+				await this.initializeResource(key, ...args.slice(0, 1) as ContextArgs<Context>);
+			} catch (error) {
+				if (this.initializationFailed) await this.initializationFailed(key, error);
+				throw error;
+			}
 		}
 	}
 
@@ -450,6 +461,36 @@ class ResourceManager<
 	 */
 	getDependencies<K extends keyof ResourceTypes>(label: K): readonly (keyof ResourceTypes & string)[] {
 		return this.resourceDependencies.get(label) ?? [];
+	}
+
+	/** @internal Initialization must settle before installation cleanup starts. */
+	pendingInitialization(key: keyof ResourceTypes): Promise<void> | undefined {
+		return this.pendingInitializations.get(key);
+	}
+
+	/** @internal Release one installation in reverse dependency order without
+	 * removing unrelated application subscribers waiting for a later install. */
+	async releaseOwned(keys: readonly (keyof ResourceTypes)[], errors: unknown[], ...args: ContextArgs<Context>): Promise<void> {
+		let ordered = keys;
+		try {
+			const named = keys.filter((key): key is keyof ResourceTypes & string => typeof key === 'string');
+			ordered = [
+				...keys.filter(key => typeof key !== 'string'),
+				...topologicalSort(named, key => this.getDependencies(key)).reverse(),
+			];
+		} catch (error) {
+			errors.push(error);
+		}
+		for (const key of ordered) {
+			try {
+				const pending = this.pendingDisposals.get(key);
+				if (pending) await pending.promise;
+				else await this.disposeResourceInternal(key, args, true);
+			} catch (error) {
+				errors.push(error);
+				this.remove(key);
+			}
+		}
 	}
 
 	/**
@@ -501,7 +542,7 @@ class ResourceManager<
 		operation: ResourceDisposalOperation,
 	): Promise<void> {
 		try {
-			const result = await this.disposeResourceInternal(label, ...args);
+			const result = await this.disposeResourceInternal(label, args);
 			deferred.resolve(result);
 		} catch (error) {
 			operation.error = error;
@@ -518,7 +559,8 @@ class ResourceManager<
 
 	private async disposeResourceInternal<K extends keyof ResourceTypes>(
 		label: K,
-		...args: ContextArgs<Context>
+		args: ContextArgs<Context>,
+		preserveSubscribers = false,
 	): Promise<boolean> {
 		const pending = this.pendingInitializations.get(label);
 		if (pending) {
@@ -554,8 +596,12 @@ class ResourceManager<
 			this.resourceDependencies.delete(label);
 			this.resourceDisposers.delete(label);
 			this.initializedResourceKeys.delete(label);
-			this._changeSubscribers.delete(label);
-			this._observedSnapshots.delete(label);
+			if (preserveSubscribers && this._changeSubscribers.has(label)) {
+				this._observedSnapshots.set(label, undefined);
+			} else {
+				this._changeSubscribers.delete(label);
+				this._observedSnapshots.delete(label);
+			}
 			this.disposingResourceKeys.delete(label);
 		}
 	}
@@ -723,7 +769,7 @@ class ResourceManager<
 		// Dispose in reverse dependency order and continue after individual failures.
 		for (const key of sortedKeys) {
 			try {
-				await this.disposeResourceInternal(key, ...args);
+				await this.disposeResourceInternal(key, args);
 			} catch (error) {
 				errors.push(error);
 			}
