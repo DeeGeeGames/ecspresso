@@ -292,6 +292,7 @@ export function stopEmitter(
 	const emitter = ecs.getComponent(entityId, 'particleEmitter');
 	if (!emitter) return false;
 	emitter.playing = false;
+	ecs.markChanged(entityId, 'particleEmitter');
 	return true;
 }
 
@@ -305,6 +306,7 @@ export function resumeEmitter(
 	const emitter = ecs.getComponent(entityId, 'particleEmitter');
 	if (!emitter) return false;
 	emitter.playing = true;
+	ecs.markChanged(entityId, 'particleEmitter');
 	return true;
 }
 
@@ -651,6 +653,7 @@ export function createParticlePlugin<
 				.inGroup(systemGroup)
 				.addQuery('emitters', {
 					with: ['particleEmitter'],
+					mutates: ['particleEmitter'],
 				})
 				.setProcess(({ queries, dt, ecs }) => {
 					for (const entity of queries.emitters) {

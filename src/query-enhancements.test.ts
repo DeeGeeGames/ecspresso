@@ -874,3 +874,119 @@ describe('query mutates', () => {
 		expect(typeof process).toBe('function');
 	});
 });
+
+describe('system write intent', () => {
+	type Box = { nested: { x: number }; history: number[] };
+	type Components = { box: Box; other: Box; extra: Box };
+	function increment(box: Box) {
+		box.history.push(box.nested.x++);
+	}
+
+	test('inline and reusable reads protect nested, optional and incidental data', () => {
+		const world = new ECSpresso<WorldConfigFrom<Components>>();
+		const read = createQueryDefinition({ with: ['box'], optional: ['other'] });
+		world.addSystem('reader').addQuery('all', read)
+			.setOnEntityEnter('all', ({ entity }) => {
+				// @ts-expect-error Entry callbacks share the query access contract.
+				entity.components.box.nested.x++;
+			})
+			.addSingleton('first', { with: ['box'] })
+			.setProcess(({ queries }) => {
+				// @ts-expect-error Removing a result would hide it from mark publication.
+				queries.all.pop();
+				for (const { components } of queries.all) {
+					// @ts-expect-error Arrays in read queries are readonly.
+					components.box.history.push(1);
+					// @ts-expect-error Optional reads cannot be written.
+					if (components.other) components.other.nested.x++;
+					// @ts-expect-error Other visible values cannot be written.
+					if (components.extra) components.extra.nested.x++;
+				}
+				// @ts-expect-error Singleton reads are readonly by default.
+				if (queries.first) queries.first.components.box.nested.x++;
+			});
+		world.addSystem('each').setProcessEach({ with: ['box'] }, ({ entity }) => {
+			// @ts-expect-error Replacing a readonly slot would also bypass tracking.
+			entity.components.box = { nested: { x: 1 }, history: [] };
+		});
+		const key: 'box' | 'other' = world.currentTick ? 'box' : 'other';
+		world.addSystem('dynamic').setProcessEach({ with: ['box', 'other'], mutates: [key] }, ({ entity }) => {
+			// @ts-expect-error Either key might be absent from the runtime write set.
+			entity.components.box.nested.x++;
+		});
+		// @ts-expect-error Only required components can be declared writable.
+		world.addSystem('invalid').addQuery('all', { with: ['box'], optional: ['other'], mutates: ['other'] });
+	});
+
+	test('per-entity writes stay local to each world and survive callback failure', () => {
+		const shared = createQueryDefinition({ with: ['box'], mutates: ['box'] });
+		function makeWorld(otherFirst: boolean) {
+			const world = new ECSpresso<WorldConfigFrom<Components>>();
+			if (otherFirst) world.spawn({ other: { nested: { x: 0 }, history: [] } });
+			world.spawn({ box: { nested: { x: 0 }, history: [] } });
+			const seen: number[] = [];
+			world.addSystem('each').inGroup('producer').setPriority(1).setProcessEach(shared, ({ entity }) => {
+				increment(entity.components.box);
+				if (world.currentTick) throw new Error('failed iteration');
+			});
+			world.addSystem('observer').setProcessEach({ with: ['box'], changed: ['box'] }, ({ entity }) => {
+				seen.push(entity.components.box.nested.x);
+			});
+			world.update(0);
+			return { world, seen };
+		}
+		const { world, seen } = makeWorld(false);
+		makeWorld(true);
+		expect(() => world.update(0)).toThrow('failed iteration');
+		world.disableSystemGroup('producer');
+		world.update(0);
+		expect(seen).toEqual([1, 2]);
+	});
+
+	test('two observers see selective, paused, batch and failed writes independently', () => {
+		const world = new ECSpresso<WorldConfigFrom<Components>>();
+		const first = world.spawn({ box: { nested: { x: 0 }, history: [] } });
+		const second = world.spawn({ box: { nested: { x: 0 }, history: [] } });
+		const write = createQueryDefinition({ with: ['box'], mutates: ['box'] });
+		let fail = false;
+		world.addSystem('batch').inGroup('batch').setPriority(10)
+			.addQuery('all', write).setProcess(({ queries }) => {
+				for (const entity of queries.all) {
+					increment(entity.components.box);
+					if (fail) throw new Error('partial batch');
+				}
+			});
+		world.disableSystemGroup('batch');
+		const observations = ['a', 'b'].map(label => {
+			const frames: number[][] = [];
+			world.addSystem(label).addQuery('dirty', { with: ['box'], changed: ['box'] })
+				.runWhenEmpty().setProcess(({ queries }) => {
+					frames.push(queries.dirty.map(entity => entity.id));
+				});
+			return frames;
+		});
+		world.update(0);
+		world.mutateComponent(first.id, 'box', increment);
+		world.update(0);
+		world.commands.mutateComponent(first.id, 'box', increment);
+		world.update(0);
+		world.update(0);
+		world.enableSystemGroup('batch');
+		world.update(0);
+		fail = true;
+		expect(() => world.update(0)).toThrow('partial batch');
+		world.disableSystemGroup('batch');
+		world.update(0);
+		expect(() => world.mutateComponent(second.id, 'box', box => {
+			increment(box);
+			throw new Error('partial write');
+		})).toThrow('partial write');
+		world.update(0);
+		world.mutateComponent(second.id, 'box', () => {});
+		world.update(0);
+		const both = [first.id, second.id];
+		for (const frames of observations) {
+			expect(frames).toEqual([both, [first.id], [first.id], [], both, both, [second.id], [second.id]]);
+		}
+	});
+});

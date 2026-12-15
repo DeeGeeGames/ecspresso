@@ -242,7 +242,9 @@ export function createCollision3DPlugin<L extends string, G extends string = 'ph
 					let count = 0;
 
 					for (const entity of queries.aabbOnly) {
-						const { worldTransform3D, collisionLayer, aabb3DCollider } = entity.components;
+						const { worldTransform3D, aabb3DCollider } = entity.components;
+						const collisionLayer = ecs.getComponent(entity.id, 'collisionLayer');
+						if (!collisionLayer) continue;
 						const slot = ensureSlot(count, entity.id, collisionLayer.layer, collisionLayer.collidesWith);
 						if (!fillBaseColliderInfo3D(
 							slot,
@@ -254,7 +256,9 @@ export function createCollision3DPlugin<L extends string, G extends string = 'ph
 					}
 
 					for (const entity of queries.sphereOnly) {
-						const { worldTransform3D, collisionLayer, sphereCollider } = entity.components;
+						const { worldTransform3D, sphereCollider } = entity.components;
+						const collisionLayer = ecs.getComponent(entity.id, 'collisionLayer');
+						if (!collisionLayer) continue;
 						const slot = ensureSlot(count, entity.id, collisionLayer.layer, collisionLayer.collidesWith);
 						if (!fillBaseColliderInfo3D(
 							slot,
@@ -267,7 +271,9 @@ export function createCollision3DPlugin<L extends string, G extends string = 'ph
 
 					// fillBaseColliderInfo3D picks aabb when both present — preserves prior precedence.
 					for (const entity of queries.both) {
-						const { worldTransform3D, collisionLayer, aabb3DCollider, sphereCollider } = entity.components;
+						const { worldTransform3D, aabb3DCollider, sphereCollider } = entity.components;
+						const collisionLayer = ecs.getComponent(entity.id, 'collisionLayer');
+						if (!collisionLayer) continue;
 						const slot = ensureSlot(count, entity.id, collisionLayer.layer, collisionLayer.collidesWith);
 						if (!fillBaseColliderInfo3D(
 							slot,

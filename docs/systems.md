@@ -11,7 +11,7 @@ can release resources without ever processing an update.
 
 ```typescript
 world.addSystem('physics')
-  .addQuery('moving', { with: ['position', 'velocity'] })
+  .addQuery('moving', { with: ['position', 'velocity'], mutates: ['position'] })
   .setProcess(({ queries, dt }) => {
     // Physics logic
   });
@@ -35,7 +35,7 @@ type GameSystems = SystemRegistrarOf<typeof game>;
 
 export function registerMovement(systems: GameSystems): void {
   systems.addSystem('movement')
-    .addQuery('moving', { with: ['position', 'velocity'] })
+    .addQuery('moving', { with: ['position', 'velocity'], mutates: ['position'] })
     .setProcess(({ queries, dt }) => {
       queries.moving.forEach(entity => {
         entity.components.position.x += entity.components.velocity.x * dt;
@@ -70,13 +70,52 @@ reactive queries, resources, entities, navigation, or other initialization.
 This keeps application organization distinct from reusable plugin identity and
 lifecycle.
 
+## Migrating system writes
+
+System query results are readonly by default. Use the inferred builder
+signatures and keep reusable declarations literal with `createQueryDefinition`
+or `as const`. Widened arrays and conditional keys cannot prove which writes
+will be marked. Give each query and singleton a distinct name. Copy a result
+array before sorting it. The world reuses its arrays and reads them again
+after the callback to publish changes.
+
+| Access | Write contract | Change marks |
+|---|---|---|
+| Required value in `mutates` | Writable, including nested data and helper calls | Every matched entity, including no-ops and partial writes on throw |
+| Other required, optional or incidental value | Readonly through the query, including nested records and arrays | None from reading |
+| `setProcessEach` | Same declarations, one entity at a time | Each visited entity, including one that throws. Return `false` only to assert no write |
+| `ecs.mutateComponent` | Select a present component by ID | One mark even on a no-op or exception |
+| `ecs.commands.mutateComponent` | Same mutation deferred to playback | On playback, including a partial write before an error |
+| Raw world reads, shared aliases and methods | Explicit write intent required | Use `mutateComponent` or call `markChanged` yourself |
+
+For example, migrate a conditional nested write by checking the condition
+before requesting mutable access. This leaves other entities unmarked.
+
+```typescript
+function advance(box: { nested: { x: number } }) {
+  box.nested.x++;
+}
+
+world.addSystem('advance-selected')
+  .setProcessEach({ with: ['box', 'selected'] }, ({ entity, ecs }) => {
+    if (entity.components.selected) ecs.mutateComponent(entity.id, 'box', advance);
+  });
+```
+
+These are TypeScript access rules. Objects retain their identity. A mutating
+method, a retained alias, or a helper accepting a structurally compatible
+object can bypass readonly properties. Use the same explicit write paths for
+those calls. For raw manual writes that may throw, publish in `finally`.
+A disabled system does no work. A batch callback that returns early still
+publishes declared marks, so gate paused batches with a group.
+
 ## Single-Query Shorthand: `setProcessEach`
 
 For the common case of one query iterated entity-by-entity, `setProcessEach` collapses the query definition, callback wiring, and outer `for…of` into a single chain step:
 
 ```typescript
 world.addSystem('movement')
-  .setProcessEach({ with: ['position', 'velocity'] }, ({ entity, dt }) => {
+  .setProcessEach({ with: ['position', 'velocity'], mutates: ['position'] }, ({ entity, dt }) => {
     entity.components.position.x += entity.components.velocity.x * dt;
     entity.components.position.y += entity.components.velocity.y * dt;
   });
@@ -103,18 +142,20 @@ Use `SystemProcessFn`, `SystemLifecycleFn`, and `SystemDetachFn` when system
 callbacks are extracted into named helpers:
 
 ```typescript
+import { createQueryDefinition } from 'ecspresso';
 import type {
   ConfigOf,
-  QueryDefinition,
   SystemDetachFn,
   SystemLifecycleFn,
   SystemProcessFn,
 } from 'ecspresso';
 
 type GameConfig = ConfigOf<typeof game>;
-type MovementQueries = {
-  moving: QueryDefinition<GameConfig['components'], 'position' | 'velocity'>;
-};
+const moving = createQueryDefinition({
+  with: ['position', 'velocity'],
+  mutates: ['position'],
+});
+type MovementQueries = { moving: typeof moving };
 
 const processMovement: SystemProcessFn<GameConfig, MovementQueries> = function processMovement({ queries, dt }) {
   queries.moving.forEach(entity => {
@@ -134,7 +175,7 @@ const detachMovement: SystemDetachFn<GameConfig> = function detachMovement(_ecs,
 };
 
 game.addSystem('movement')
-  .addQuery('moving', { with: ['position', 'velocity'], mutates: ['position'] })
+  .addQuery('moving', moving)
   .setOnInitialize(initializeMovement)
   .setOnDetach(detachMovement)
   .setProcess(processMovement);

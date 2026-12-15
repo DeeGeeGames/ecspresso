@@ -306,7 +306,7 @@ export function createBoundsPlugin<ResourceTypes extends BoundsResourceTypes = B
 					const maxY = minY + bounds.height;
 
 					for (const entity of queries.entities) {
-						const { localTransform, worldTransform, clampToBounds } = entity.components;
+						const { worldTransform, clampToBounds } = entity.components;
 						const margin = clampToBounds.margin ?? 0;
 
 						const clampedMinX = minX + margin;
@@ -325,6 +325,8 @@ export function createBoundsPlugin<ResourceTypes extends BoundsResourceTypes = B
 						if (worldTransform.y > clampedMaxY) deltaY = clampedMaxY - worldTransform.y;
 
 						if (deltaX !== 0 || deltaY !== 0) {
+							const localTransform = ecs.getComponent(entity.id, 'localTransform');
+							if (!localTransform) continue;
 							localTransform.x += deltaX;
 							localTransform.y += deltaY;
 							ecs.markChanged(entity.id, 'localTransform');
@@ -350,7 +352,7 @@ export function createBoundsPlugin<ResourceTypes extends BoundsResourceTypes = B
 					const maxY = minY + bounds.height;
 
 					for (const entity of queries.entities) {
-						const { localTransform, worldTransform, wrapAtBounds } = entity.components;
+						const { worldTransform, wrapAtBounds } = entity.components;
 						const padding = wrapAtBounds.padding ?? 0;
 
 						let deltaX = 0;
@@ -373,6 +375,8 @@ export function createBoundsPlugin<ResourceTypes extends BoundsResourceTypes = B
 						}
 
 						if (deltaX !== 0 || deltaY !== 0) {
+							const localTransform = ecs.getComponent(entity.id, 'localTransform');
+							if (!localTransform) continue;
 							localTransform.x += deltaX;
 							localTransform.y += deltaY;
 							ecs.markChanged(entity.id, 'localTransform');

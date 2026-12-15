@@ -34,7 +34,7 @@ test('ordering retains query/resource inference and accepts reusable references'
 		.withRef(ref)
 		.after(timerSystems.update, coroutineSystems.update)
 		.withResources(['amount'])
-		.setProcessEach({ with: ['position'] }, ({ entity, resources }) => {
+		.setProcessEach({ with: ['position'], mutates: ['position'] }, ({ entity, resources }) => {
 			const value: number = entity.components.position.x + resources.amount;
 			entity.components.position.x = value;
 		});

@@ -92,16 +92,19 @@ export function createIsoDepthSortPlugin<G extends string = 'isometric'>(
 				.inGroup(systemGroup)
 				.addQuery('sprites', {
 					with: ['sprite', 'worldTransform'],
+					mutates: ['sprite'],
 					changed: ['worldTransform'],
 					optional: ['depthOffset'],
 				})
 				.addQuery('graphics', {
 					with: ['graphics', 'worldTransform'],
+					mutates: ['graphics'],
 					changed: ['worldTransform'],
 					optional: ['depthOffset'],
 				})
 				.addQuery('containers', {
 					with: ['container', 'worldTransform'],
+					mutates: ['container'],
 					changed: ['worldTransform'],
 					optional: ['depthOffset'],
 				})

@@ -612,6 +612,7 @@ describe('ECSpresso', () => {
 					world.addSystem('StateSystem')
 						.addQuery('statefulEntities', {
 							with: ['state'],
+							mutates: ['state'],
 						})
 						.setProcess(({ queries }) => {
 							for (const entity of queries.statefulEntities) {
@@ -645,6 +646,7 @@ describe('ECSpresso', () => {
 					world.addSystem('LifetimeSystem')
 						.addQuery('lifetimeEntities', {
 							with: ['lifetime'],
+							mutates: ['lifetime'],
 						})
 						.setProcess(({ queries }) => {
 							for (const entity of queries.lifetimeEntities) {
@@ -2377,8 +2379,8 @@ describe('ECSpresso', () => {
 
 			world.spawn({ position: { x: 0, y: 0 }, velocity: { x: 1, y: 1 } });
 
-			let firstFrameArray: unknown[] | undefined;
-			let secondFrameArray: unknown[] | undefined;
+			let firstFrameArray: readonly unknown[] | undefined;
+			let secondFrameArray: readonly unknown[] | undefined;
 
 			world
 				.addSystem('tracker')
@@ -2436,10 +2438,10 @@ describe('ECSpresso', () => {
 			world.spawn({ position: { x: 0, y: 0 } });
 			world.spawn({ velocity: { x: 1, y: 1 } });
 
-			let posArr1: unknown[] | undefined;
-			let posArr2: unknown[] | undefined;
-			let velArr1: unknown[] | undefined;
-			let velArr2: unknown[] | undefined;
+			let posArr1: readonly unknown[] | undefined;
+			let posArr2: readonly unknown[] | undefined;
+			let velArr1: readonly unknown[] | undefined;
+			let velArr2: readonly unknown[] | undefined;
 
 			world
 				.addSystem('multi-query')

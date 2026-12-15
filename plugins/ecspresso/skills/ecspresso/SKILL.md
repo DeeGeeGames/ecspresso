@@ -332,10 +332,8 @@ Entities in query results have their `with` components guaranteed on `entity.com
 | Screens, groups, and assets | Conditions under which processing runs |
 
 These declarations narrow inspection but are not a complete dependency graph.
-Without `mutates`, required components remain writable. Readonly narrowing is
-shallow; optional and otherwise visible components may still be accessed; and
-the callback's `ecs` can reach beyond declared queries and resources. Inspect
-the callback and its immediate helpers as well as its declarations.
+System query data is readonly by default. Methods, aliases and direct world
+access can still write. Inspect helpers and publish those writes explicitly.
 
 Within a phase, higher-priority systems run first. Component mutations and
 synchronous event handlers can affect later systems immediately. Structural
@@ -347,12 +345,10 @@ ordered system from running at all.
 
 `mutates` declares which components the system writes to. It does two things:
 
-1. **Runtime**: after `process()` returns, every iterated entity gets `markChanged(id, comp)` called automatically for each listed component. Eliminates repeated `ecs.markChanged(entity.id, 'localTransform')` boilerplate.
-2. **Types**: components in `with` but absent from `mutates` are narrowed to `Readonly<T>` on the iteration entity. Accidentally mutating an undeclared component is a compile error.
-
-Use `mutates: []` on read-only queries when making the contract explicit. This
-readonly protection applies only to the top level of required `with`
-components; it is not deep immutability or a complete write inventory.
+1. Every matched entity receives marks for declared writes, even on a no-op or exception.
+2. Only required components declared in `mutates` are writable through system queries.
+   Optional and incidental values remain readonly. For selective or nested writes,
+   use `ecs.mutateComponent`. See [change tracking](change-tracking.md) for migration.
 
 ```typescript
 ecs.addSystem('movement')

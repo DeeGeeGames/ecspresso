@@ -42,14 +42,44 @@ ecs.addSystem('movement')
   });
 ```
 
-After processing, every iterated entity is marked for every listed component.
-Required `with` components absent from `mutates` are shallowly `Readonly`.
-Use `mutates: []` to make a read-only required-component contract explicit.
+## Migrating system writes
 
-Omitting `mutates` preserves the manual-mark contract and leaves all required
-components writable. Optional and otherwise visible components are outside the
-readonly narrowing, and the callback's world reference can perform additional
-writes. Treat `mutates` as a bounded declaration, not a complete effect system.
+System query results are readonly by default. Use the inferred builder
+signatures and keep reusable declarations literal with `createQueryDefinition`
+or `as const`. Widened arrays and conditional keys cannot prove which writes
+will be marked. Give each query and singleton a distinct name. Copy a result
+array before sorting it. The world reuses its arrays and reads them again
+after the callback to publish changes.
+
+| Access | Write contract | Change marks |
+|---|---|---|
+| Required value in `mutates` | Writable, including nested data and helper calls | Every matched entity, including no-ops and partial writes on throw |
+| Other required, optional or incidental value | Readonly through the query, including nested records and arrays | None from reading |
+| `setProcessEach` | Same declarations, one entity at a time | Each visited entity, including one that throws. Return `false` only to assert no write |
+| `ecs.mutateComponent` | Select a present component by ID | One mark even on a no-op or exception |
+| `ecs.commands.mutateComponent` | Same mutation deferred to playback | On playback, including a partial write before an error |
+| Raw world reads, shared aliases and methods | Explicit write intent required | Use `mutateComponent` or call `markChanged` yourself |
+
+For example, migrate a conditional nested write by checking the condition
+before requesting mutable access. This leaves other entities unmarked.
+
+```typescript
+function advance(box: { nested: { x: number } }) {
+  box.nested.x++;
+}
+
+world.addSystem('advance-selected')
+  .setProcessEach({ with: ['box', 'selected'] }, ({ entity, ecs }) => {
+    if (entity.components.selected) ecs.mutateComponent(entity.id, 'box', advance);
+  });
+```
+
+These are TypeScript access rules. Objects retain their identity. A mutating
+method, a retained alias, or a helper accepting a structurally compatible
+object can bypass readonly properties. Use the same explicit write paths for
+those calls. For raw manual writes that may throw, publish in `finally`.
+A disabled system does no work. A batch callback that returns early still
+publishes declared marks, so gate paused batches with a group.
 
 ## Precise per-entity marking
 
@@ -74,6 +104,6 @@ only when no declared component changed. Without `mutates`, the return value has
 no marking effect.
 
 For multi-query systems where per-entity precision matters, omit `mutates` and
-call `markChanged` only for entities that actually changed. Do not broaden
+use `mutateComponent` for the selected entities. Do not broaden
 `mutates` to fix a type error until confirming that the write belongs in the
 system.

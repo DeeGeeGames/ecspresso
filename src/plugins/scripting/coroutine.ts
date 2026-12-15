@@ -212,6 +212,7 @@ export function* waitForEvent<ET extends Record<string, any>, E extends keyof ET
  * Structural interface for ECS methods used by cancelCoroutine.
  */
 export interface CoroutineWorld {
+	markChanged?(entityId: number, componentName: 'coroutine'): void;
 	getComponent(entityId: number, componentName: string): unknown | undefined;
 	commands: {
 		removeComponent(entityId: number, componentName: string): void;
@@ -227,6 +228,7 @@ export interface CoroutineWorld {
 export function cancelCoroutine(ecs: CoroutineWorld, entityId: number): boolean {
 	const state = ecs.getComponent(entityId, 'coroutine') as CoroutineState | undefined;
 	if (!state) return false;
+	ecs.markChanged?.(entityId, 'coroutine');
 	state.generator.return();
 	ecs.commands.removeComponent(entityId, 'coroutine');
 	return true;
@@ -310,6 +312,7 @@ export function createCoroutinePlugin<G extends string = 'coroutines'>(
 				.inGroup(systemGroup)
 				.addQuery('coroutines', {
 					with: ['coroutine'],
+					mutates: ['coroutine'],
 				})
 				.setOnEntityEnter('coroutines', ({ entity }) => {
 					entity.components.coroutine.generator.next(0);

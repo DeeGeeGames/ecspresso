@@ -1,11 +1,16 @@
 import type ECSpresso from "./ecspresso";
 import type { SystemDefaults } from "./system-registrar";
-import type { FilteredEntity, QueryDefinition, System, SystemPhase } from "./types";
+import type { QueryResultEntity, QueryDefinition, System, SystemPhase } from "./types";
 import type { WorldConfig, EmptyConfig } from "./type-utils";
 import type { CleanupControl } from "./cleanup-control";
 import { assertSystemRef, type SystemRef } from './system-ref';
 
-export const PROCESS_EACH_QUERY = '__each' as const;
+const PROCESS_EACH_QUERY = '__each' as const;
+// Registration metadata belongs to the builder's copy, never the caller's reusable definition.
+const perEntityQueries = new WeakSet<object>();
+export function isProcessEachQuery(query: object): boolean {
+	return perEntityQueries.has(query);
+}
 type ProcessEachKey = typeof PROCESS_EACH_QUERY;
 
 /**
@@ -240,36 +245,22 @@ export class SystemBuilder<
 	/**
 	 * Add a query definition to the system.
 	 *
-	 * When `mutates` is declared, every iterated entity is automatically
-	 * `markChanged`'d for each listed component after the system's
-	 * `process()` returns. Components in `with` but absent from `mutates`
-	 * are narrowed to `Readonly<T>` in the iteration entity type.
+	 * Reads are readonly by default. Declare required writes with `mutates`.
+	 * Matching entities are marked even on no-ops and exceptions.
 	 */
 	addQuery<
 		QueryName extends string,
-		WithComponents extends keyof Cfg['components'],
-		WithoutComponents extends keyof Cfg['components'] = never,
-		OptionalComponents extends keyof Cfg['components'] = never,
-		MutatesComponents extends WithComponents = WithComponents,
-		NewQueries extends Queries & Record<QueryName, QueryDefinition<Cfg['components'], WithComponents, WithoutComponents, OptionalComponents, MutatesComponents>> =
-			Queries & Record<QueryName, QueryDefinition<Cfg['components'], WithComponents, WithoutComponents, OptionalComponents, MutatesComponents>>
+		const Definition extends QueryDefinition<Cfg['components']>,
 	>(
-		name: QueryName,
-		definition: {
-			with: ReadonlyArray<WithComponents>;
-			without?: ReadonlyArray<WithoutComponents>;
-			changed?: ReadonlyArray<WithComponents>;
-			optional?: ReadonlyArray<OptionalComponents>;
-			parentHas?: ReadonlyArray<keyof Cfg['components']>;
-			mutates?: ReadonlyArray<MutatesComponents>;
-		}
-	): SystemBuilder<Cfg, NewQueries, Label, SysGroups, ResourceKeys, Singletons> {
+		name: QueryName extends keyof Queries | keyof Singletons ? never : QueryName,
+		definition: Definition & QueryAccess<Definition>
+	): SystemBuilder<Cfg, Queries & Record<QueryName, Definition>, Label, SysGroups, ResourceKeys, Singletons> {
 		// Cast is needed because TypeScript can't preserve the type information
 		// when modifying an object property
 		const newBuilder = this as any;
 		newBuilder.queries = {
 			...this.queries,
-			[name]: definition,
+			[name]: { ...definition },
 		};
 		return newBuilder;
 	}
@@ -283,34 +274,20 @@ export class SystemBuilder<
 	 * the instance-level `getSingleton` / `tryGetSingleton` helpers on
 	 * `ECSpresso` if you need strictness guarantees.
 	 *
-	 * When `mutates` is declared, the resolved entity is automatically
-	 * `markChanged`'d for each listed component after the system's
-	 * `process()` returns. Components in `with` but absent from `mutates`
-	 * are narrowed to `Readonly<T>` in the iteration entity type.
+	 * Reads are readonly by default. Declare required writes with `mutates`.
+	 * Matching entities are marked even on no-ops and exceptions.
 	 */
 	addSingleton<
 		SingletonName extends string,
-		WithComponents extends keyof Cfg['components'],
-		WithoutComponents extends keyof Cfg['components'] = never,
-		OptionalComponents extends keyof Cfg['components'] = never,
-		MutatesComponents extends WithComponents = WithComponents,
-		NewSingletons extends Singletons & Record<SingletonName, QueryDefinition<Cfg['components'], WithComponents, WithoutComponents, OptionalComponents, MutatesComponents>> =
-			Singletons & Record<SingletonName, QueryDefinition<Cfg['components'], WithComponents, WithoutComponents, OptionalComponents, MutatesComponents>>
+		const Definition extends QueryDefinition<Cfg['components']>,
 	>(
-		name: SingletonName,
-		definition: {
-			with: ReadonlyArray<WithComponents>;
-			without?: ReadonlyArray<WithoutComponents>;
-			changed?: ReadonlyArray<WithComponents>;
-			optional?: ReadonlyArray<OptionalComponents>;
-			parentHas?: ReadonlyArray<keyof Cfg['components']>;
-			mutates?: ReadonlyArray<MutatesComponents>;
-		}
-	): SystemBuilder<Cfg, Queries, Label, SysGroups, ResourceKeys, NewSingletons> {
+		name: SingletonName extends keyof Queries | keyof Singletons ? never : SingletonName,
+		definition: Definition & QueryAccess<Definition>
+	): SystemBuilder<Cfg, Queries, Label, SysGroups, ResourceKeys, Singletons & Record<SingletonName, Definition>> {
 		const newBuilder = this as any;
 		newBuilder.singletons = {
 			...this.singletons,
-			[name]: definition,
+			[name]: { ...definition },
 		};
 		return newBuilder;
 	}
@@ -358,34 +335,23 @@ export class SystemBuilder<
 	 *
 	 * When `mutates` is declared, the callback may `return false` to skip the
 	 * auto-mark for that specific entity. Returning `true`, `undefined`, or
-	 * any other value stamps all components listed in `mutates`. Components
-	 * in `with` but absent from `mutates` are narrowed to `Readonly<T>` on
-	 * the per-entity iteration type.
+	 * any other value stamps all components listed in `mutates`. A throw also
+	 * publishes the current entity’s marks. Other values are readonly.
 	 *
 	 * @param definition Inline query definition (with / without / optional / changed / parentHas / mutates)
 	 * @param process Callback invoked once per matching entity each frame
 	 */
 	setProcessEach<
-		W extends keyof Cfg['components'],
-		WO extends keyof Cfg['components'] = never,
-		O extends keyof Cfg['components'] = never,
-		M extends W = W,
+		const Definition extends QueryDefinition<Cfg['components']>,
 	>(
 		this: [keyof Queries] extends [never]
 			? [keyof Singletons] extends [never]
 				? SystemBuilder<Cfg, Queries, Label, SysGroups, ResourceKeys, Singletons>
 				: never
 			: never,
-		definition: {
-			with: ReadonlyArray<W>;
-			without?: ReadonlyArray<WO>;
-			optional?: ReadonlyArray<O>;
-			changed?: ReadonlyArray<W>;
-			parentHas?: ReadonlyArray<keyof Cfg['components']>;
-			mutates?: ReadonlyArray<M>;
-		},
+		definition: Definition & QueryAccess<Definition>,
 		process: (ctx: {
-			entity: FilteredEntity<Cfg['components'], W, WO, O, M>;
+			entity: QueryResultEntity<Cfg['components'], Definition>;
 			dt: number;
 			ecs: ECSpresso<Cfg>;
 		} & ([ResourceKeys] extends [never]
@@ -394,7 +360,7 @@ export class SystemBuilder<
 		) => boolean | void,
 	): SystemBuilder<
 		Cfg,
-		Queries & Record<ProcessEachKey, QueryDefinition<Cfg['components'], W, WO, O, M>>,
+		Queries & Record<ProcessEachKey, Definition>,
 		Label,
 		SysGroups,
 		ResourceKeys,
@@ -415,7 +381,9 @@ export class SystemBuilder<
 			);
 		}
 
-		self.queries[PROCESS_EACH_QUERY] = definition;
+		const query: QueryDefinition<Cfg['components']> = { ...definition };
+		perEntityQueries.add(query);
+		self.queries[PROCESS_EACH_QUERY] = query;
 
 		const perEntityCtx = {
 			entity: undefined as unknown,
@@ -428,13 +396,13 @@ export class SystemBuilder<
 			const frameCtx = ctx as {
 				queries: Record<string, ReadonlyArray<{ id: number }>>;
 				dt: number;
-				ecs: { entityManager: { markChangedByIdx: (id: number, idx: number) => void } };
+				ecs: { entityManager: { readonly isClosed: boolean; markChangedByIdx: (id: number, idx: number) => void } };
 				resources?: unknown;
 			};
 			const entities = frameCtx.queries[PROCESS_EACH_QUERY];
 			if (!entities) return;
 			// _mutatesIdx is pre-resolved at system registration in ecspresso._registerSystem.
-			const idxs = (definition as { _mutatesIdx?: ReadonlyArray<number> })._mutatesIdx;
+			const idxs = query._mutatesIdx;
 			perEntityCtx.dt = frameCtx.dt;
 			perEntityCtx.ecs = frameCtx.ecs;
 			perEntityCtx.resources = frameCtx.resources;
@@ -443,11 +411,16 @@ export class SystemBuilder<
 				const entity = entities[i];
 				if (!entity) continue;
 				perEntityCtx.entity = entity;
-				const result = (process as (c: unknown) => boolean | void)(perEntityCtx);
-				if (idxs === undefined || result === false) continue;
-				for (let j = 0; j < idxs.length; j++) {
-					const idx = idxs[j];
-					if (idx !== undefined) em.markChangedByIdx(entity.id, idx);
+				let skipMark = false;
+				try {
+					skipMark = (process as (c: unknown) => boolean | void)(perEntityCtx) === false;
+				} finally {
+					if (idxs && !skipMark && !em.isClosed) {
+						for (let j = 0; j < idxs.length; j++) {
+							const idx = idxs[j];
+							if (idx !== undefined) em.markChangedByIdx(entity.id, idx);
+						}
+					}
 				}
 			}
 		};
@@ -455,7 +428,7 @@ export class SystemBuilder<
 		self.processFunction = self._wrapWithResources(iterate);
 		return this as unknown as SystemBuilder<
 			Cfg,
-			Queries & Record<ProcessEachKey, QueryDefinition<Cfg['components'], W, WO, O, M>>,
+			Queries & Record<ProcessEachKey, Definition>,
 			Label,
 			SysGroups,
 			ResourceKeys,
@@ -474,12 +447,7 @@ export class SystemBuilder<
 	setOnEntityEnter<QN extends keyof Queries & string>(
 		queryName: QN,
 		callback: (ctx: {
-			entity: FilteredEntity<
-				Cfg['components'],
-				Queries[QN] extends QueryDefinition<Cfg['components'], infer W> ? W : never,
-				Queries[QN] extends QueryDefinition<Cfg['components'], any, infer WO> ? WO : never,
-				Queries[QN] extends QueryDefinition<Cfg['components'], any, any, infer O> ? O : never
-			>;
+			entity: QueryResults<Cfg['components'], Queries>[QN][number];
 			ecs: ECSpresso<Cfg>;
 		}) => void,
 	): this {
@@ -541,36 +509,20 @@ export class SystemBuilder<
 
 // Helper type definitions
 
+// Infer the definition first so changed and mutates cannot widen membership.
+type QueryAccess<D extends { with: readonly PropertyKey[] }> = {
+	changed?: ReadonlyArray<NoInfer<D['with'][number]>>;
+	mutates?: ReadonlyArray<NoInfer<D['with'][number]>>;
+};
+
 type QueryResults<
-	ComponentTypes extends Record<string, any>,
+	ComponentTypes extends object,
 	Queries extends Record<string, QueryDefinition<ComponentTypes>>,
 	Singletons extends Record<string, QueryDefinition<ComponentTypes>> = {},
 > = {
-	[QueryName in keyof Queries]: QueryName extends string
-		? FilteredEntity<
-			ComponentTypes,
-			Queries[QueryName] extends QueryDefinition<ComponentTypes, infer W> ? W : never,
-			Queries[QueryName] extends QueryDefinition<ComponentTypes, any, infer WO> ? WO : never,
-			Queries[QueryName] extends QueryDefinition<ComponentTypes, any, any, infer O> ? O : never,
-			// Fallback: if M isn't inferable, use W so everything in `with`
-			// stays writable (matches pre-mutates behavior).
-			Queries[QueryName] extends QueryDefinition<ComponentTypes, infer W2, any, any, infer M>
-				? (unknown extends M ? W2 : M)
-				: never
-		>[]
-		: never;
+	readonly [Name in keyof Queries]: Name extends string ? ReadonlyArray<QueryResultEntity<ComponentTypes, Queries[Name]>> : never;
 } & {
-	[SingletonName in keyof Singletons]: SingletonName extends string
-		? FilteredEntity<
-			ComponentTypes,
-			Singletons[SingletonName] extends QueryDefinition<ComponentTypes, infer W> ? W : never,
-			Singletons[SingletonName] extends QueryDefinition<ComponentTypes, any, infer WO> ? WO : never,
-			Singletons[SingletonName] extends QueryDefinition<ComponentTypes, any, any, infer O> ? O : never,
-			Singletons[SingletonName] extends QueryDefinition<ComponentTypes, infer W2, any, any, infer M>
-				? (unknown extends M ? W2 : M)
-				: never
-		> | undefined
-		: never;
+	readonly [Name in keyof Singletons]: Name extends string ? QueryResultEntity<ComponentTypes, Singletons[Name]> | undefined : never;
 };
 
 /**

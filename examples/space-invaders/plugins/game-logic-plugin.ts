@@ -110,6 +110,7 @@ export default function registerGameLogic(world: Game): void {
 					const { velocity } = enemy.components;
 					velocity.x = velocityMultiplier.x * baseSpeed;
 					velocity.y = velocityMultiplier.y * baseSpeed;
+					ecs.markChanged(enemy.id, 'velocity');
 				}
 			},
 		});
@@ -182,7 +183,7 @@ export default function registerGameLogic(world: Game): void {
 		.inPhase('preUpdate')
 		.withResources(['inputState', 'config'])
 		.setProcessEach(
-			{ with: ['player', 'velocity'] },
+			{ with: ['player', 'velocity'], mutates: ['velocity'] },
 			({ entity, resources: { inputState: input, config } }) => {
 				entity.components.velocity.x = input.actions.isActive('moveLeft') ? -config.playerSpeed : input.actions.isActive('moveRight') ? config.playerSpeed : 0;
 			},

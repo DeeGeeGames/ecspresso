@@ -193,14 +193,17 @@ export function createIsoProjectionPlugin<G extends string = 'isometric'>(
 				.inGroup(systemGroup)
 				.addQuery('sprites', {
 					with: ['sprite', 'worldTransform'],
+					mutates: ['sprite'],
 					changed: ['worldTransform'],
 				})
 				.addQuery('graphics', {
 					with: ['graphics', 'worldTransform'],
+					mutates: ['graphics'],
 					changed: ['worldTransform'],
 				})
 				.addQuery('containers', {
 					with: ['container', 'worldTransform'],
+					mutates: ['container'],
 					changed: ['worldTransform'],
 				})
 				.setProcess(({ queries }) => {

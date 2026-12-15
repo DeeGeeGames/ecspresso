@@ -493,8 +493,10 @@ export function createUIPlugin<G extends string = 'ui', A extends string = strin
 							scratchPos,
 						);
 						if (localTransform.x !== scratchPos.x || localTransform.y !== scratchPos.y) {
-							localTransform.x = scratchPos.x;
-							localTransform.y = scratchPos.y;
+							const transform = ecs.getComponent(entity.id, 'localTransform');
+							if (!transform) continue;
+							transform.x = scratchPos.x;
+							transform.y = scratchPos.y;
 							ecs.markChanged(entity.id, 'localTransform');
 						}
 					}
@@ -539,7 +541,9 @@ export function createUIPlugin<G extends string = 'ui', A extends string = strin
 							ecs.eventBus.publish('uiButtonHovered', { entityId: entity.id, entered: false });
 						}
 						if (prev !== next) {
-							uiInteraction.state = next;
+							const interaction = ecs.getComponent(entity.id, 'uiInteraction');
+							if (!interaction) continue;
+							interaction.state = next;
 							ecs.markChanged(entity.id, 'uiInteraction');
 						}
 					}

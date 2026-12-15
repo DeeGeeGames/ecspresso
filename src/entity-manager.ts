@@ -73,6 +73,11 @@ export default
 class EntityManager<ComponentTypes> {
 	private nextId: number = 1;
 	private closed = false;
+
+	/** @internal Callback teardown may close the manager before automatic marks run. */
+	get isClosed(): boolean {
+		return this.closed;
+	}
 	private entities: Map<number, Entity<ComponentTypes>> = new Map();
 	private componentIndices: Map<keyof ComponentTypes, Set<number>> = new Map();
 	/**

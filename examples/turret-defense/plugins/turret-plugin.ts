@@ -30,16 +30,15 @@ export default function registerTurretSystems(
 		.withRef(turretAim)
 		.after(detectionSystems.scan)
 		.inGroup('gameplay')
-		.setProcessEach({ with: ['turret', 'localTransform', 'detectedEntities'] }, ({ entity, ecs }) => {
+		.setProcessEach({ with: ['turret', 'localTransform', 'detectedEntities'], mutates: ['localTransform'] }, ({ entity, ecs }) => {
 			const { localTransform, detectedEntities } = entity.components;
 			const target = findNearestLiveTarget(detectedEntities, ecs);
-			if (!target) return;
+			if (!target) return false;
 
 			const dx = target.x - localTransform.x;
 			const dy = target.y - localTransform.y;
 			// Offset by PI/2 so barrel (drawn pointing up) faces the target
 			localTransform.rotation = Math.atan2(dy, dx) + Math.PI / 2;
-			ecs.markChanged(entity.id, 'localTransform');
 		});
 
 	// Fire projectiles on timer tick when targets are available

@@ -213,9 +213,9 @@ function performTransition(
 	sm.current = targetState;
 	sm.stateTime = 0;
 
+	ecs.markChanged(entityId, 'stateMachine');
 	targetConfig.onEnter?.({ ecs, entityId });
 
-	ecs.markChanged(entityId, 'stateMachine');
 	ecs.eventBus.publish('stateTransition', {
 		entityId,
 		from: sm.previous,
@@ -376,6 +376,7 @@ export function createStateMachinePlugin<S extends string = string, G extends st
 				.inGroup(systemGroup)
 				.addQuery('machines', {
 					with: ['stateMachine'],
+					mutates: ['stateMachine'],
 				})
 				.setOnEntityEnter('machines', ({ entity, ecs }) => {
 					const sm = entity.components.stateMachine;

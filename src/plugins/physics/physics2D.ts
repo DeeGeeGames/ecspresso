@@ -163,7 +163,10 @@ export function createForce(x: number, y: number): { force: Vector2D } {
  * Accumulate a force onto an entity's force component.
  */
 export function applyForce(
-	ecs: { getComponent(id: number, name: 'force'): Vector2D | undefined },
+	ecs: {
+		getComponent(id: number, name: 'force'): Vector2D | undefined;
+		markChanged?(id: number, name: 'force'): void;
+	},
 	entityId: number,
 	fx: number,
 	fy: number,
@@ -172,6 +175,7 @@ export function applyForce(
 	if (!force) return;
 	force.x += fx;
 	force.y += fy;
+	ecs.markChanged?.(entityId, 'force');
 }
 
 /**
@@ -181,6 +185,7 @@ export function applyImpulse(
 	ecs: {
 		getComponent(id: number, name: 'velocity'): Vector2D | undefined;
 		getComponent(id: number, name: 'rigidBody'): RigidBody | undefined;
+		markChanged?(id: number, name: 'velocity'): void;
 	},
 	entityId: number,
 	ix: number,
@@ -192,13 +197,17 @@ export function applyImpulse(
 	if (rigidBody.mass === Infinity || rigidBody.mass === 0) return;
 	velocity.x += ix / rigidBody.mass;
 	velocity.y += iy / rigidBody.mass;
+	ecs.markChanged?.(entityId, 'velocity');
 }
 
 /**
  * Directly set an entity's velocity.
  */
 export function setVelocity(
-	ecs: { getComponent(id: number, name: 'velocity'): Vector2D | undefined },
+	ecs: {
+		getComponent(id: number, name: 'velocity'): Vector2D | undefined;
+		markChanged?(id: number, name: 'velocity'): void;
+	},
 	entityId: number,
 	vx: number,
 	vy: number,
@@ -207,6 +216,7 @@ export function setVelocity(
 	if (!velocity) return;
 	velocity.x = vx;
 	velocity.y = vy;
+	ecs.markChanged?.(entityId, 'velocity');
 }
 
 // ==================== Internal: Collider Info ====================
@@ -402,13 +412,18 @@ export function createPhysics2DPlugin<L extends string = string, G extends strin
 					// applied force) would let most of a stabilized scene skip the
 					// full per-entity body of this loop. Keep in sync with physics3D.
 					for (const entity of queries.bodies) {
-						const { localTransform, velocity, rigidBody, force } = entity.components;
+						const { rigidBody } = entity.components;
 
 						// Static bodies: skip entirely
 						if (rigidBody.type === 'static') continue;
+						const components = ecs.getEntity(entity.id)?.components;
+						if (!components) continue;
+						const { localTransform, velocity, force } = components;
+						if (!localTransform || !velocity || !force) continue;
 
 						// Dynamic bodies: apply gravity, forces, drag
 						if (rigidBody.type === 'dynamic') {
+							ecs.markChanged(entity.id, 'velocity');
 							// 1. Gravity
 							const gsdt = rigidBody.gravityScale * dt;
 							velocity.x += gx * gsdt;
@@ -439,6 +454,7 @@ export function createPhysics2DPlugin<L extends string = string, G extends strin
 						force.y = 0;
 
 						ecs.markChanged(entity.id, 'localTransform');
+						ecs.markChanged(entity.id, 'force');
 					}
 				});
 
@@ -505,7 +521,11 @@ export function createPhysics2DPlugin<L extends string = string, G extends strin
 					let count = 0;
 
 					for (const entity of queries.aabbOnly) {
-						const { localTransform, rigidBody, velocity, collisionLayer, aabbCollider } = entity.components;
+						const { localTransform, rigidBody, aabbCollider } = entity.components;
+						const components = ecs.getEntity(entity.id)?.components;
+						if (!components) continue;
+						const { velocity, collisionLayer } = components;
+						if (!velocity || !collisionLayer) continue;
 						const slot = ensureSlot(count, entity.id, collisionLayer.layer, collisionLayer.collidesWith, rigidBody, velocity);
 						if (!fillBaseColliderInfo(
 							slot,
@@ -517,7 +537,11 @@ export function createPhysics2DPlugin<L extends string = string, G extends strin
 					}
 
 					for (const entity of queries.circleOnly) {
-						const { localTransform, rigidBody, velocity, collisionLayer, circleCollider } = entity.components;
+						const { localTransform, rigidBody, circleCollider } = entity.components;
+						const components = ecs.getEntity(entity.id)?.components;
+						if (!components) continue;
+						const { velocity, collisionLayer } = components;
+						if (!velocity || !collisionLayer) continue;
 						const slot = ensureSlot(count, entity.id, collisionLayer.layer, collisionLayer.collidesWith, rigidBody, velocity);
 						if (!fillBaseColliderInfo(
 							slot,
@@ -530,7 +554,11 @@ export function createPhysics2DPlugin<L extends string = string, G extends strin
 
 					// fillBaseColliderInfo picks aabb when both present — preserves prior precedence.
 					for (const entity of queries.both) {
-						const { localTransform, rigidBody, velocity, collisionLayer, aabbCollider, circleCollider } = entity.components;
+						const { localTransform, rigidBody, aabbCollider, circleCollider } = entity.components;
+						const components = ecs.getEntity(entity.id)?.components;
+						if (!components) continue;
+						const { velocity, collisionLayer } = components;
+						if (!velocity || !collisionLayer) continue;
 						const slot = ensureSlot(count, entity.id, collisionLayer.layer, collisionLayer.collidesWith, rigidBody, velocity);
 						if (!fillBaseColliderInfo(
 							slot,

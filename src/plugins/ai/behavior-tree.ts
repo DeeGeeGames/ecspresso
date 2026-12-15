@@ -465,6 +465,7 @@ export function resetBehaviorTree(
 ): void {
 	const bt = ecs.getComponent(entityId, 'behaviorTree');
 	if (!bt) return;
+	ecs.markChanged(entityId, 'behaviorTree');
 
 	if (bt.runningNodeIndex !== -1) {
 		const flatNodes = defFlatNodes.get(bt.definition as BehaviorTreeDefinition<object>);
@@ -757,6 +758,7 @@ export function createBehaviorTreePlugin<G extends string = 'ai'>(
 				.inGroup(systemGroup)
 				.addQuery('trees', {
 					with: ['behaviorTree'],
+					mutates: ['behaviorTree'],
 				})
 				.setProcess(({ queries, dt, ecs: ecsWorld }) => {
 					const ctx: MutableCtx = {

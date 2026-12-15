@@ -101,7 +101,7 @@ async function buildWorld(args: Args) {
 	ecs
 		.addSystem('bounce')
 		.inPhase('postUpdate')
-		.addQuery('balls', { with: ['worldTransform', 'velocity', 'radius'] })
+		.addQuery('balls', { with: ['worldTransform', 'velocity', 'radius'], mutates: ['worldTransform', 'velocity'] })
 		.setProcess(({ queries }) => {
 			for (const entity of queries.balls) {
 				const { worldTransform, velocity, radius } = entity.components;

@@ -273,7 +273,9 @@ export function createFlockingPlugin<G extends string = 'ai'>(
 				})
 				.setProcess(({ queries, ecs }) => {
 					for (const entity of queries.boids) {
-						const { flockingAgent, velocity, localTransform } = entity.components;
+						const { flockingAgent, localTransform } = entity.components;
+						const velocity = ecs.getComponent(entity.id, 'velocity');
+						if (!velocity) continue;
 						const { maxSpeed } = flockingAgent;
 
 						// Clamp velocity to maxSpeed
@@ -289,7 +291,9 @@ export function createFlockingPlugin<G extends string = 'ai'>(
 						if (speedSq > SPEED_EPSILON * SPEED_EPSILON) {
 							const heading = Math.atan2(velocity.y, velocity.x);
 							if (heading !== localTransform.rotation) {
-								localTransform.rotation = heading;
+								const transform = ecs.getComponent(entity.id, 'localTransform');
+								if (!transform) continue;
+								transform.rotation = heading;
 								ecs.markChanged(entity.id, 'localTransform');
 							}
 						}

@@ -48,16 +48,20 @@ interface HierarchyEntry {
 	depth: number;
 }
 
+/** Preserve callable signatures. Methods and retained aliases require explicit write intent. */
+type QueryRead<T> = T extends string | number | boolean | bigint | symbol | null | undefined ? T
+	: T extends (...args: never[]) => unknown ? T
+	: T extends ReadonlyMap<infer K, infer V> ? ReadonlyMap<QueryRead<K>, QueryRead<V>>
+	: T extends ReadonlySet<infer V> ? ReadonlySet<QueryRead<V>>
+	: T extends object ? { readonly [K in keyof T]: QueryRead<T[K]> }
+	: T;
+
 export
 interface FilteredEntity<
 	ComponentTypes,
 	WithComponents extends keyof ComponentTypes = never,
 	WithoutComponents extends keyof ComponentTypes = never,
 	OptionalComponents extends keyof ComponentTypes = never,
-	// Default = keyof ComponentTypes so callers that don't thread M get every
-	// `with` component as writable (K extends keyof ComponentTypes is always
-	// true). Narrowing kicks in only when M is explicitly a strict subset of
-	// WithComponents.
 	MutatesComponents extends keyof ComponentTypes = keyof ComponentTypes,
 > {
 	id: number;
@@ -69,6 +73,28 @@ interface FilteredEntity<
 		[K in OptionalComponents]: ComponentTypes[K] | undefined
 	};
 }
+
+// A dynamic choice between two keys does not guarantee a mark for either.
+// Keep only literal keys present in every possible tuple.
+type ContainsKey<Keys, Key> = Keys extends readonly [infer First, ...infer Rest]
+	? [First] extends [Key] ? true : ContainsKey<Rest, Key>
+	: false;
+type GuaranteedKeys<Keys, Key> = Key extends PropertyKey
+	? false extends ContainsKey<Keys, Key> ? never : Key
+	: never;
+
+type SystemQueryEntity<C, Required extends keyof C, Excluded extends keyof C, Optional extends keyof C, Writes extends keyof C> = {
+	readonly id: number;
+	readonly components: {
+		readonly [K in Exclude<keyof C, Required | Excluded | Optional>]?: QueryRead<C[K]>
+	} & {
+		readonly [K in Exclude<Required, Writes>]: QueryRead<C[K]>
+	} & {
+		[K in Required & Writes]: C[K]
+	} & {
+		readonly [K in Exclude<Optional, Required>]: QueryRead<C[K]> | undefined
+	};
+};
 
 export
 interface QueryConfig<
@@ -84,11 +110,8 @@ interface QueryConfig<
 	optional?: ReadonlyArray<OptionalComponents>;
 	parentHas?: ReadonlyArray<keyof ComponentTypes>;
 	/**
-	 * Components to auto-mark as changed on every iterated entity after
-	 * `process()` returns. Eliminates repeated `ecs.markChanged(id, name)`
-	 * boilerplate inside iteration loops. Components listed in `with` but
-	 * absent from `mutates` are narrowed to `Readonly<T>` on the iteration
-	 * entity, catching accidental writes at compile time.
+	 * Required components writable during processing. Every matching entity
+	 * receives conservative marks, including on no-ops and exceptions.
 	 */
 	mutates?: ReadonlyArray<MutatesComponents>;
 	/** @internal Pre-resolved component indices for `changed:`, populated at system registration. */
@@ -105,8 +128,9 @@ interface QueryConfig<
  * ```typescript
  * const queryDef = {
  *   with: ['position', 'sprite'],
+ *   mutates: ['sprite'],
  *   without: ['dead']
- * };
+ * } as const;
  *
  * type EntityType = QueryResultEntity<Components, typeof queryDef>;
  *
@@ -128,15 +152,12 @@ export type QueryResultEntity<
 		parentHas?: ReadonlyArray<keyof ComponentTypes>;
 		mutates?: ReadonlyArray<keyof ComponentTypes>;
 	}
-> = FilteredEntity<
+> = SystemQueryEntity<
 	ComponentTypes,
 	QueryDef['with'][number],
-	QueryDef['without'] extends ReadonlyArray<any> ? QueryDef['without'][number] : never,
-	QueryDef['optional'] extends ReadonlyArray<any> ? QueryDef['optional'][number] : never,
-	// When mutates is absent, fall back to WithComponents so every listed
-	// component stays writable (K extends WithComponents is true for all).
-	// Narrowing applies only when mutates is explicitly a strict subset.
-	QueryDef['mutates'] extends ReadonlyArray<any> ? QueryDef['mutates'][number] : QueryDef['with'][number]
+	QueryDef['without'] extends ReadonlyArray<keyof ComponentTypes> ? QueryDef['without'][number] : never,
+	QueryDef['optional'] extends ReadonlyArray<keyof ComponentTypes> ? QueryDef['optional'][number] : never,
+	GuaranteedKeys<QueryDef['mutates'], QueryDef['with'][number]>
 >;
 
 /**
@@ -155,9 +176,8 @@ export type QueryDefinition<
 	optional?: ReadonlyArray<OptionalComponents>;
 	parentHas?: ReadonlyArray<keyof ComponentTypes>;
 	/**
-	 * Components to auto-mark as changed on every iterated entity after
-	 * `process()` returns. Components in `with` but absent from `mutates`
-	 * are narrowed to `Readonly<T>` on the iteration entity type.
+	 * Required components writable during processing. Every matching entity
+	 * receives conservative marks, including on no-ops and exceptions.
 	 */
 	mutates?: ReadonlyArray<MutatesComponents>;
 	/** @internal Pre-resolved component indices for `changed:`, populated at system registration. */
@@ -174,6 +194,7 @@ export type QueryDefinition<
  * ```typescript
  * const movingEntitiesQuery = createQueryDefinition({
  *   with: ['position', 'velocity'],
+ *   mutates: ['position'],
  *   without: ['dead']
  * });
  *
@@ -269,7 +290,7 @@ interface System<
 	 */
 	process?(ctx: {
 		queries: {
-			[queryName: string]: Array<FilteredEntity<Cfg['components'], WithComponents, WithoutComponents>>;
+			readonly [queryName: string]: ReadonlyArray<FilteredEntity<Cfg['components'], WithComponents, WithoutComponents>>;
 		};
 		dt: number;
 		ecs: ECSpresso<Cfg>;

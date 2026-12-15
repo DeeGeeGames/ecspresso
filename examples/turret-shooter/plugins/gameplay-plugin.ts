@@ -58,6 +58,7 @@ export default function registerGameplaySystems(
 			if (projectileComponent.owner !== 'player') return;
 
 			enemyComponent.health -= projectileComponent.damage;
+			ecs.markChanged(enemyId, 'enemy');
 			ecs.eventBus.publish('entityDestroyed', { entityId: projectileId });
 
 			if (enemyComponent.health <= 0) {
@@ -83,11 +84,13 @@ export default function registerGameplaySystems(
 			if (!enemyComponent || enemyComponent.isDestroying) return;
 
 			enemyComponent.isDestroying = true;
+			ecs.markChanged(enemyId, 'enemy');
 			const velocity = ecs.getComponent(enemyId, 'velocity');
 			if (velocity) {
 				velocity.x = 0;
 				velocity.y = 0;
 				velocity.z = 0;
+				ecs.markChanged(enemyId, 'velocity');
 			}
 
 			ecs.eventBus.publish('playerHit', {

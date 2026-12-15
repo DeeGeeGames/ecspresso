@@ -241,12 +241,19 @@ export function createTimerPlugin<
 				.inPhase(phase)
 				.inGroup(systemGroup)
 				.addQuery('timers', { with: ['timers'] })
-				.setProcess(({ queries, dt }) => {
+				.setProcess(({ queries, dt, ecs }) => {
 					for (const entity of queries.timers) {
-						const slots = entity.components.timers;
+						const slots = ecs.getComponent(entity.id, 'timers');
+						if (!slots) continue;
+						let marked = false;
 						for (const slot in slots) {
 							const timer = slots[slot];
-							if (!timer) continue;
+							if (!timer || (!timer.active && !timer.justFinished)) continue;
+							// Publish once per entity, even if a completion callback throws.
+							if (!marked) {
+								ecs.markChanged(entity.id, 'timers');
+								marked = true;
+							}
 
 							timer.justFinished = false;
 							if (!timer.active) continue;

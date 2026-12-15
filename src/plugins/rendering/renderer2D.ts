@@ -723,14 +723,17 @@ export function createRenderer2DPlugin<G extends string = 'renderer2d'>(
 				.inGroup(systemGroup)
 				.addQuery('sprites', {
 					with: ['sprite', 'worldTransform', 'visible'],
+					mutates: ['sprite'],
 					changed: ['worldTransform'],
 				})
 				.addQuery('graphics', {
 					with: ['graphics', 'worldTransform', 'visible'],
+					mutates: ['graphics'],
 					changed: ['worldTransform'],
 				})
 				.addQuery('containers', {
 					with: ['container', 'worldTransform', 'visible'],
+					mutates: ['container'],
 					changed: ['worldTransform'],
 				})
 				.setProcess(({ queries }) => {

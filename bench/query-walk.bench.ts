@@ -64,12 +64,14 @@ function mulberry32(seed: number): () => number {
 async function buildWorld(args: Args) {
 	const ecs = ECSpresso.create<WorldConfigFrom<Components>>()
 		.withPlugin(createDiagnosticsPlugin())
+		// Isolate query walks from the cost of publishing writes.
+		.disableChangeTracking()
 		.build();
 
-	// Read-only walks. Per-entity work is intentionally cheap so query
+	// Per-entity work is intentionally cheap so query
 	// rebuild dominates each system's tick.
 	ecs.addSystem('movement')
-		.addQuery('moving', { with: ['position', 'velocity'], without: ['sleeping'] })
+		.addQuery('moving', { with: ['position', 'velocity'], without: ['sleeping'], mutates: ['position'] })
 		.setProcess(({ queries, dt }) => {
 			for (const e of queries.moving) {
 				e.components.position.x += e.components.velocity.x * dt;
@@ -78,7 +80,7 @@ async function buildWorld(args: Args) {
 		});
 
 	ecs.addSystem('regen')
-		.addQuery('alive', { with: ['health', 'alive'] })
+		.addQuery('alive', { with: ['health', 'alive'], mutates: ['health'] })
 		.setProcess(({ queries, dt }) => {
 			for (const e of queries.alive) {
 				if (e.components.health.value < 100) e.components.health.value += dt;
@@ -86,26 +88,26 @@ async function buildWorld(args: Args) {
 		});
 
 	ecs.addSystem('aiA')
-		.addQuery('a', { with: ['position', 'velocity', 'tagA'], without: ['sleeping'] })
+		.addQuery('a', { with: ['position', 'velocity', 'tagA'], without: ['sleeping'], mutates: ['velocity'] })
 		.setProcess(({ queries }) => {
 			for (const e of queries.a) e.components.velocity.x *= 0.999;
 		});
 
 	ecs.addSystem('aiB')
-		.addQuery('b', { with: ['position', 'velocity', 'tagB'], without: ['sleeping'] })
+		.addQuery('b', { with: ['position', 'velocity', 'tagB'], without: ['sleeping'], mutates: ['velocity'] })
 		.setProcess(({ queries }) => {
 			for (const e of queries.b) e.components.velocity.y *= 0.999;
 		});
 
 	ecs.addSystem('culling')
-		.addQuery('dead', { with: ['position'], without: ['alive'] })
+		.addQuery('dead', { with: ['position'], without: ['alive'], mutates: ['position'] })
 		.setProcess(({ queries }) => {
 			// touch a field so the iteration isn't optimized away
 			for (const e of queries.dead) e.components.position.x = e.components.position.x;
 		});
 
 	ecs.addSystem('childrenOfTagged')
-		.addQuery('kids', { with: ['position'], parentHas: ['parentTag'] })
+		.addQuery('kids', { with: ['position'], parentHas: ['parentTag'], mutates: ['position'] })
 		.setProcess(({ queries }) => {
 			for (const e of queries.kids) e.components.position.y = e.components.position.y;
 		});
