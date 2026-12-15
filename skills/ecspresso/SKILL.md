@@ -97,6 +97,12 @@ preUpdate -> fixedUpdate (0..N times) -> update -> postUpdate -> render
 
 Command buffers are flushed between each phase. Entities spawned in `preUpdate` are visible to `fixedUpdate`, etc.
 
+`ecs.currentTick` counts completed outer updates. `ecs.completedFixedSteps`
+starts at zero per world and advances after each fixed step and its command
+playback. All systems in a step see the previous count. A frame can complete
+zero or several steps. Disabled groups do not pause the world counter.
+Discarded time and interrupted steps do not count.
+
 ## World Setup — Builder Pattern
 
 The builder accumulates types automatically. Never pass explicit type params when the builder can infer them.

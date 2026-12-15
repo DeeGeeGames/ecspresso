@@ -131,6 +131,52 @@ describe('System Phases', () => {
 		});
 	});
 
+	describe('completedFixedSteps', () => {
+		test('counts each step after playback, independently of frame count and other worlds', () => {
+			const world = ECSpresso.create().withComponentTypes<TestComponents>().withFixedTimestep(1 / 8).build();
+			const other = createEcs();
+			const entity = world.spawn({ counter: { value: 0 } });
+			const observed: number[] = [];
+			const playback: number[] = [];
+			world.addSystem('observe').inPhase('fixedUpdate').setProcess(({ ecs }) => {
+				observed.push(ecs.completedFixedSteps);
+				ecs.commands.mutateComponent(entity.id, 'counter', counter => {
+					playback.push(ecs.completedFixedSteps);
+					counter.value++;
+				});
+			});
+
+			expect(world.completedFixedSteps).toBe(0);
+			const counts = [1 / 16, 1 / 16, 3 / 8].map(dt => {
+				world.update(dt);
+				return world.completedFixedSteps;
+			});
+			expect(counts).toEqual([0, 1, 4]);
+			expect(observed).toEqual([0, 1, 2, 3]);
+			expect(playback).toEqual(observed);
+			expect(world.currentTick).toBe(3);
+			expect(other.completedFixedSteps).toBe(0);
+			if (false) {
+				// @ts-expect-error Only the world advances the fixed step count.
+				world.completedFixedSteps = 5;
+			}
+		});
+
+		test('counts capped world steps while gameplay is paused and excludes a failed step', () => {
+			const world = ECSpresso.create().withFixedTimestep(1 / 8).build();
+			world.addSystem('fail').inPhase('fixedUpdate').inGroup('gameplay').setProcess(() => {
+				throw new Error('step failed');
+			});
+			world.disableSystemGroup('gameplay');
+			world.update(2);
+			world.update(0);
+			expect(world.completedFixedSteps).toBe(8);
+			world.enableSystemGroup('gameplay');
+			expect(() => world.update(1 / 8)).toThrow('step failed');
+			expect(world.completedFixedSteps).toBe(8);
+		});
+	});
+
 	describe('fixedUpdate accumulator', () => {
 		test('dt=1/30 with fixedDt=1/60 runs fixedUpdate twice', () => {
 			const ecs = ECSpresso.create()

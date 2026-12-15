@@ -2,6 +2,13 @@
 
 All notable changes to ECSpresso are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### Added
+
+- Worlds expose a read-only `completedFixedSteps` counter that advances after
+  each fixed simulation step and its command playback.
+
 ## 0.25.0
 
 ### Added
