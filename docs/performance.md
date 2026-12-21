@@ -11,6 +11,59 @@
 - Minimize the number of components in queries when possible to leverage indexing
 - Install `createSpatialIndexPlugin()` alongside `createCollisionPlugin()` or `createPhysics2DPlugin()` whenever you have more than a handful of colliders — without it, collision detection falls back to O(N²) brute-force pair testing (the library will log a warn-once above ~50 colliders)
 
+## Choosing a collection
+
+**Ordered traversal.** If one operation owns a list, keep it in a
+[resource](systems.md#keeping-a-domain-step-in-one-place) and reuse its
+sorted view until the order or membership changes. For entities with
+independent lifetimes, copy the registered query into your own array or
+fill it with `entityManager.getEntitiesWithQueryInto`. Sort that array
+once before repeated reads. Use a unique, stable domain key to break
+ties, for example `a.rank - b.rank || a.key - b.key`. An item returning
+with the same rank and key then returns to the same relative position.
+Leave the system's result array and default query order alone.
+
+**Lookup by key.** Start with a scan. Many reads between edits can pay
+for maintaining two maps, one from key to entity ID and one from ID to
+the previous key. Frequent edits with few reads can cost more than the
+scans they replace. For the [indexed example](https://github.com/DeeGeeGames/ecspresso/blob/master/bench/collection-reads.ts),
+the writer owns unique positive integer keys and the reader treats an
+absent key as a miss.
+
+1. Ensure the first refresh sees all existing items. The example uses
+   default change tracking and registers before the first update, so it
+   sees the spawn marks. Seed a late index from current matches. A
+   [reactive exit](queries.md#reactive-queries) removes
+   both entries on departure. Replacing a component or editing its key
+   can leave membership unchanged.
+2. Run a [changed query](change-detection.md#changed-query-filter) after
+   writers and before readers. Remove the previous keys of the entire
+   changed batch before inserting the current ones so two items can swap
+   keys. Use `mutateComponent` for in-place edits. A mark can mean a
+   no-op or a partial edit that threw.
+3. Read the index only after a successful refresh. The example rejects
+   invalid or duplicate keys. Correct bad data and rerun the refresh before
+   reading. A write after refresh waits until the next pass. When a writer
+   needs the new value immediately, update the index there or scan instead.
+
+**Replacing a list.** Reject duplicate keys before mutating the world.
+For short lists, scan by identity. For larger lists, map each existing
+object to its entity ID. Walk the desired list in order,
+taking retained IDs out of the map and spawning new objects. Remove each
+leftover once. In [this example](https://github.com/DeeGeeGames/ecspresso/blob/master/bench/collection-diff.ts)
+a new object with an old key counts as a replacement. Choose the key as
+the map identity instead if updates should preserve IDs across copies.
+Keep the desired order in your own ID list.
+
+Immediate changes fire membership callbacks during the operation and
+reach subsequent queries in the same phase. [Queued changes](command-buffer.md)
+and their callbacks wait for playback, in submission order. Build the
+final ID list after playback if it needs IDs from queued spawns.
+
+Run `bun bench/collections.bench.ts` from the checkout to compare those
+choices. The [workload description](https://github.com/DeeGeeGames/ecspresso/blob/master/bench/README.md#collections)
+explains the timing and memory figures.
+
 ## Measuring one complete update
 
 For headless use, call `world.enableDiagnostics(true)` before the update and

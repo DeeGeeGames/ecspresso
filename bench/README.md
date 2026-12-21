@@ -1,4 +1,45 @@
-# Physics benchmarks
+# Benchmarks
+
+## Collections
+
+Run `bun bench/collections.bench.ts` from the repository root. See
+[choosing a collection](../docs/performance.md#choosing-a-collection) for
+the recipes and [#30](https://github.com/DeeGeeGames/ecspresso/issues/30)
+for measured results.
+
+The [runner](collections.bench.ts) uses seed 42 and 32, 256 and 1,024 items.
+Each update replaces zero, one or a quarter of the items with new objects
+and unique positive keys. The edit range starts at a seeded slot and wraps.
+
+- [Order](collection-reads.ts) makes four passes by rank (eight possible
+  values), then key. A sole owner can reuse its sorted resource until an
+  edit. Both query paths fetch and sort once per update. The registered
+  query copies its results first. The other fills a caller-owned buffer
+  directly. These compare whole strategies, including different sorting costs.
+- [Lookup](collection-reads.ts) requests four or 64 keys with every fourth
+  key absent. Compare a scan of the current query with a maintained index.
+  Each update includes edits, query work, index maintenance and reads.
+- [Replacement](collection-diff.ts) submits the whole list each update,
+  rotating the desired order on edited frames. Both implementations build a
+  set to validate keys before writing. The indexed diff also builds a map
+  from object to entity ID. Both return IDs in the requested order.
+
+Before timing each comparison, the runner checks complete outputs on every
+update. The last five columns come from the last verification frame with
+[diagnostics](../docs/performance.md#measuring-one-complete-update) enabled.
+Rows count matches returned, including changed matches. A changed query
+can still visit every member.
+
+Each timed run uses a fresh world with diagnostics off, 12 warmup updates
+and 48 measured `world.update(0)` calls. The runner rotates method order
+and prints the minimum, median and maximum of five run means in microseconds
+per update. Input generation, world setup, initial population, verification,
+forced garbage collection and disposal are outside the timer. The median
+change in live JavaScriptCore heap after forced collection at both ends
+is a process-wide retention proxy. It can be negative and misses transient
+allocations. Repeat on an idle machine before making a tradeoff.
+
+## Physics
 
 Run `bun run bench` for collision detection alone, then two separate comparisons
 of indexed and brute-force physics. To run a single comparison, use either command.
