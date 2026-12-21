@@ -6,6 +6,7 @@
  * Supports AABB and circle colliders.
  */
 
+import { systemGroupFor, type GroupOption, type RequiredGroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { TransformWorldConfig } from '../spatial/transform';
 import { fillBaseColliderInfo, detectCollisions, createBroadphaseScratch, AABB_SHAPE, type Contact, type BaseColliderInfo } from '../../utils/narrowphase';
@@ -110,10 +111,12 @@ export const collisionSystems = Object.freeze({
 	detect: defineSystemRef('physics.collision.detect'),
 });
 
+const defaultGroup = 'physics';
+
 /**
  * Configuration options for the collision plugin.
  */
-export interface CollisionPluginOptions<G extends string = 'physics'> extends BasePluginOptions<G>, SystemOrderingOptions {
+export interface CollisionPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {
 	/** Name of the collision event (default: 'collision') */
 	collisionEventName?: string;
 }
@@ -418,6 +421,8 @@ function onCollisionDetected<L extends string>(
 
 // ==================== Plugin Factory ====================
 
+const systemLabel = 'collision-detection';
+
 /**
  * Create a collision plugin for ECSpresso.
  *
@@ -449,11 +454,12 @@ function onCollisionDetected<L extends string>(
  * });
  * ```
  */
-export function createCollisionPlugin<L extends string, G extends string = 'physics'>(
-	options: CollisionPluginOptions<G> & { layers: LayerFactories<Record<L, readonly string[]>> }
+export function createCollisionPlugin<L extends string, const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: RequiredGroupOptions<CollisionPluginOptions<G> & { layers: LayerFactories<Record<L, readonly string[]>> }, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'physics',
 		priority = 0,
 		phase = 'postUpdate',
 	} = options;
@@ -461,8 +467,8 @@ export function createCollisionPlugin<L extends string, G extends string = 'phys
 	return definePlugin('collision')
 		.withComponentTypes<CollisionComponentTypes<NormalizedCollisionLayer<L>>>()
 		.withEventTypes<CollisionEventTypes<NormalizedCollisionLayer<L>>>()
-		.withLabels<'collision-detection'>()
-		.withGroups<G>()
+		.withLabels(systemLabel)
+		.withGroups(systemGroup)
 		.requires<TransformWorldConfig>()
 		.install((world) => {
 			type CollisionLayerType = NormalizedCollisionLayer<L>;
@@ -493,7 +499,7 @@ export function createCollisionPlugin<L extends string, G extends string = 'phys
 			};
 
 			world
-				.addSystem('collision-detection')
+				.addSystem(systemLabel)
 				.withRef(collisionSystems.detect)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])

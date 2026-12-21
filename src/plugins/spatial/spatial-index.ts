@@ -10,6 +10,7 @@
  * spatialIndex resource at runtime and use it for broadphase when present.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { definePlugin, defineSystemRef, type SystemOrderingOptions } from 'ecspresso';
 import type { TransformComponentTypes } from './transform';
 import type { CollisionComponentTypes } from '../physics/collision';
@@ -64,7 +65,10 @@ type SpatialIndexComponentTypes =
 // ==================== Plugin Options ====================
 
 export type SpatialIndexPhase = 'fixedUpdate' | 'postUpdate';
-type SpatialIndexLabel = `spatial-index-rebuild-${SpatialIndexPhase}`;
+const systemLabels = {
+	fixedUpdate: 'spatial-index-rebuild-fixedUpdate',
+	postUpdate: 'spatial-index-rebuild-postUpdate',
+} as const satisfies Record<SpatialIndexPhase, string>;
 
 /** Rebuild references are bound only for phases selected by the factory. */
 export const spatialIndexSystems = Object.freeze({
@@ -74,11 +78,13 @@ export const spatialIndexSystems = Object.freeze({
 	}),
 });
 
-export interface SpatialIndexPluginOptions<G extends string = 'spatialIndex'> {
+const defaultGroup = 'spatialIndex';
+
+export interface SpatialIndexPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> {
 	/** Cell size for the spatial hash grid (default: 64) */
 	cellSize?: number;
 	/** System group name (default: 'spatialIndex') */
-	systemGroup?: G;
+	systemGroup?: G | undefined;
 	/** Override both rebuild priorities (defaults: 950 fixed, 400 post) */
 	priority?: number;
 	/**
@@ -119,12 +125,13 @@ export interface SpatialIndexPluginOptions<G extends string = 'spatialIndex'> {
  * const nearby = si.queryRadius(playerX, playerY, 200);
  * ```
  */
-export function createSpatialIndexPlugin<G extends string = 'spatialIndex'>(
-	options?: SpatialIndexPluginOptions<G>,
+export function createSpatialIndexPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<SpatialIndexPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
 		cellSize = 64,
-		systemGroup = 'spatialIndex',
 		priority,
 		phases = ['fixedUpdate', 'postUpdate'] as const,
 		ordering,
@@ -138,8 +145,8 @@ export function createSpatialIndexPlugin<G extends string = 'spatialIndex'>(
 	return definePlugin('spatialIndex')
 		.withComponentTypes<SpatialIndexComponentTypes>()
 		.withResourceTypes<SpatialIndexResourceTypes>()
-		.withLabels<SpatialIndexLabel>()
-		.withGroups<G>()
+		.withLabels(...Object.values(systemLabels))
+		.withGroups(systemGroup)
 		.install((world) => {
 			const grid = createGrid(cellSize);
 			const resource = createSpatialIndexResource(grid);
@@ -152,7 +159,7 @@ export function createSpatialIndexPlugin<G extends string = 'spatialIndex'>(
 				const defaultPriority = phase === 'fixedUpdate' ? 950 : 400;
 
 				world
-					.addSystem(`spatial-index-rebuild-${phase}`)
+					.addSystem(systemLabels[phase])
 					.withRef(spatialIndexSystems.rebuild[phase])
 					.before(...ordering?.[phase]?.before ?? [])
 					.after(...ordering?.[phase]?.after ?? [])

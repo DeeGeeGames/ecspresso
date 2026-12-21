@@ -7,6 +7,7 @@
  * This plugin includes 3D transform propagation automatically.
  */
 
+import { systemGroupFor, type GroupOption, type SelectedGroup, type RequiredGroupOptions } from '../../utils/plugin-group';
 import type {
 	WebGLRenderer,
 	WebGLRendererParameters,
@@ -23,7 +24,7 @@ import type {
 	Quaternion,
 } from 'three';
 import { definePlugin, defineSystemRef, type Plugin } from 'ecspresso';
-import type { ComponentsConfig, EmptyConfig, EventsConfig, ResourcesConfig } from '../../type-utils';
+import type { ComponentsConfig, EmptyConfig, EventsConfig, LabelsOf, ResourcesConfig } from '../../type-utils';
 import type ECSpresso from 'ecspresso';
 import {
 	createTransform3DPlugin,
@@ -102,12 +103,14 @@ export interface Renderer3DFrameContext {
 	readonly dt: number;
 }
 
+const defaultGroup = 'renderer3d';
+
 /**
  * Common options shared between both initialization modes.
  */
-interface Renderer3DPluginCommonOptions<G extends string = 'renderer3d'> {
+interface Renderer3DPluginCommonOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> {
 	/** System group name (default: 'renderer3d') */
-	systemGroup?: G;
+	systemGroup?: G | undefined;
 	/** Priority for render sync system (default: 500) */
 	renderSyncPriority?: number;
 	/** Options for the included 3D transform plugin */
@@ -121,7 +124,7 @@ interface Renderer3DPluginCommonOptions<G extends string = 'renderer3d'> {
 /**
  * Options when providing pre-initialized Three.js objects.
  */
-export interface Renderer3DPluginPreInitOptions<G extends string = 'renderer3d'> extends Renderer3DPluginCommonOptions<G> {
+export interface Renderer3DPluginPreInitOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends Renderer3DPluginCommonOptions<G> {
 	/** Pre-initialized WebGLRenderer */
 	renderer: WebGLRenderer;
 	/** Pre-initialized Scene */
@@ -167,7 +170,7 @@ export type CameraOptions =
 /**
  * Options when letting the plugin create and manage Three.js objects.
  */
-export interface Renderer3DPluginManagedOptions<G extends string = 'renderer3d'> extends Renderer3DPluginCommonOptions<G> {
+export interface Renderer3DPluginManagedOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends Renderer3DPluginCommonOptions<G> {
 	renderer?: never;
 	scene?: never;
 	camera?: never;
@@ -222,7 +225,7 @@ export interface Renderer3DPluginManagedOptions<G extends string = 'renderer3d'>
  * await ecs.initialize();
  * ```
  */
-export type Renderer3DPluginOptions<G extends string = 'renderer3d'> =
+export type Renderer3DPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> =
 	Renderer3DPluginPreInitOptions<G> | Renderer3DPluginManagedOptions<G>;
 
 // ==================== Helper Utilities ====================
@@ -361,8 +364,19 @@ function syncObject3D(
 
 // ==================== Plugin Factory ====================
 
-type Renderer3DLabels = 'renderer3d-sync' | 'renderer3d-scene-graph' | 'renderer3d-render' | 'transform3d-propagation';
-type Renderer3DReactiveQueryNames = 'renderer3d-meshes' | 'renderer3d-groups' | 'renderer3d-objects';
+const systemLabels = {
+	sync: 'renderer3d-sync',
+	sceneGraph: 'renderer3d-scene-graph',
+	render: 'renderer3d-render',
+	transform: 'transform3d-propagation' satisfies LabelsOf<ReturnType<typeof createTransform3DPlugin>>,
+} as const;
+type Renderer3DLabels = typeof systemLabels[keyof typeof systemLabels];
+const queryNames = {
+	meshes: 'renderer3d-meshes',
+	groups: 'renderer3d-groups',
+	objects: 'renderer3d-objects',
+} as const;
+type Renderer3DReactiveQueryNames = typeof queryNames[keyof typeof queryNames];
 type Renderer3DWorldConfig =
 	ComponentsConfig<Renderer3DComponentTypes>
 	& EventsConfig<Renderer3DEventTypes>
@@ -383,11 +397,19 @@ type Renderer3DWorldConfig =
  * geometries, and materials remain caller-owned in both modes; the plugin
  * detaches objects without destroying shared GPU assets.
  */
-export function createRenderer3DPlugin<G extends string = 'renderer3d'>(
-	options: Renderer3DPluginOptions<G>,
-): Plugin<Renderer3DWorldConfig, EmptyConfig, Renderer3DLabels, G, never, Renderer3DReactiveQueryNames> {
+export function createRenderer3DPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: RequiredGroupOptions<Renderer3DPluginOptions<G>, G, typeof defaultGroup>
+): Plugin<
+	Renderer3DWorldConfig,
+	EmptyConfig,
+	Renderer3DLabels,
+	NoInfer<Extract<SelectedGroup<G, typeof defaultGroup>, string>>,
+	never,
+	Renderer3DReactiveQueryNames
+> {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'renderer3d',
 		renderSyncPriority = 500,
 		transform: transformOptions,
 		startLoop = true,
@@ -403,9 +425,9 @@ export function createRenderer3DPlugin<G extends string = 'renderer3d'>(
 		.withComponentTypes<Renderer3DComponentTypes>()
 		.withEventTypes<Renderer3DEventTypes>()
 		.withResourceTypes<Renderer3DResourceTypes>()
-		.withLabels<Renderer3DLabels>()
-		.withGroups<G>()
-		.withReactiveQueryNames<Renderer3DReactiveQueryNames>()
+		.withLabels(...Object.values(systemLabels))
+		.withGroups(systemGroup)
+		.withReactiveQueryNames(...Object.values(queryNames))
 		.install((world) => {
 			// Entity ID -> Three.js Object3D mapping for scene graph management
 			const entityToThreeObject = new Map<number, Object3D>();
@@ -571,7 +593,7 @@ export function createRenderer3DPlugin<G extends string = 'renderer3d'>(
 
 			// ==================== Render Sync System ====================
 			const syncSystem = world
-				.addSystem('renderer3d-sync')
+				.addSystem(systemLabels.sync)
 				.setPriority(renderSyncPriority)
 				.inPhase('render')
 				.inGroup(systemGroup)
@@ -615,7 +637,7 @@ export function createRenderer3DPlugin<G extends string = 'renderer3d'>(
 
 			// ==================== Scene Graph Manager System ====================
 			world
-				.addSystem('renderer3d-scene-graph')
+				.addSystem(systemLabels.sceneGraph)
 				.setPriority(9999)
 				.inGroup(systemGroup)
 				.setOnInitialize(async (ecs: PluginECS) => {
@@ -645,9 +667,9 @@ export function createRenderer3DPlugin<G extends string = 'renderer3d'>(
 					}
 
 					for (const [key, query] of [
-						['mesh', 'renderer3d-meshes'],
-						['group', 'renderer3d-groups'],
-						['object3d', 'renderer3d-objects'],
+						['mesh', queryNames.meshes],
+						['group', queryNames.groups],
+						['object3d', queryNames.objects],
 					] as const) {
 						// A replacement keeps membership and does not trigger onEnter.
 						ecs.onComponentAdded(key, ({ entity, value }) => addToScene(entity.id, value));
@@ -730,7 +752,7 @@ export function createRenderer3DPlugin<G extends string = 'renderer3d'>(
 
 			// ==================== Render System ====================
 			const renderSystem = world
-				.addSystem('renderer3d-render')
+				.addSystem(systemLabels.render)
 				.setPriority(0)
 				.inPhase('render')
 				.inGroup(systemGroup)

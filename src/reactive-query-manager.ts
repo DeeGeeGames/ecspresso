@@ -2,6 +2,7 @@ import type { Entity, FilteredEntity } from "./types";
 import type EntityManager from "./entity-manager";
 import type ECSpresso from "./ecspresso";
 import type { WorldConfig } from "./type-utils";
+import type { ReactiveQueryRef } from './reactive-query-ref';
 import { entityMatchesShape } from "./query-match";
 
 type ComponentKey<Cfg extends WorldConfig> = keyof Cfg['components'];
@@ -17,14 +18,15 @@ export type ReactiveQueryEnterContext<
 	WithComponents extends ComponentKey<Cfg> = ComponentKey<Cfg>,
 	WithoutComponents extends ComponentKey<Cfg> = never,
 	OptionalComponents extends ComponentKey<Cfg> = never,
+	World extends ECSpresso<Cfg> = ECSpresso<Cfg>,
 > = {
 	entity: FilteredEntity<Cfg['components'], WithComponents, WithoutComponents, OptionalComponents>;
-	ecs: ECSpresso<Cfg>;
+	ecs: World;
 };
 
-export type ReactiveQueryExitContext<Cfg extends WorldConfig> = {
+export type ReactiveQueryExitContext<Cfg extends WorldConfig, World extends ECSpresso<Cfg> = ECSpresso<Cfg>> = {
 	entityId: number;
-	ecs: ECSpresso<Cfg>;
+	ecs: World;
 };
 
 /**
@@ -35,6 +37,7 @@ export interface ReactiveQueryDefinition<
 	WithComponents extends ComponentKey<Cfg> = ComponentKey<Cfg>,
 	WithoutComponents extends ComponentKey<Cfg> = never,
 	OptionalComponents extends ComponentKey<Cfg> = never,
+	World extends ECSpresso<Cfg> = ECSpresso<Cfg>,
 > {
 	/** Components the entity must have */
 	with: ReadonlyArray<WithComponents>;
@@ -45,9 +48,9 @@ export interface ReactiveQueryDefinition<
 	/** Components the entity's direct parent must have */
 	parentHas?: ReadonlyArray<ComponentKey<Cfg>>;
 	/** Called when an entity starts matching the query */
-	onEnter?: (ctx: ReactiveQueryEnterContext<Cfg, WithComponents, WithoutComponents, OptionalComponents>) => void;
+	onEnter?: (ctx: ReactiveQueryEnterContext<Cfg, WithComponents, WithoutComponents, OptionalComponents, World>) => void;
 	/** Called when an entity stops matching the query (receives just the ID since entity may be gone) */
-	onExit?: (ctx: ReactiveQueryExitContext<Cfg>) => void;
+	onExit?: (ctx: ReactiveQueryExitContext<Cfg, World>) => void;
 }
 
 type StoredReactiveQueryDefinition<Cfg extends WorldConfig> = {
@@ -68,7 +71,7 @@ interface StoredQuery<Cfg extends WorldConfig> {
  * Manages reactive queries that trigger callbacks when entities enter/exit query matches
  */
 export default class ReactiveQueryManager<Cfg extends WorldConfig, QueryNames extends string = string> {
-	private queries: Map<string, StoredQuery<Cfg>> = new Map();
+	private queries = new Map<string | ReactiveQueryRef, StoredQuery<Cfg>>();
 	private entityManager: EntityManager<Cfg['components']>;
 	private ecs: ECSpresso<Cfg>;
 	/** Whether any registered query uses parentHas */
@@ -86,13 +89,13 @@ export default class ReactiveQueryManager<Cfg extends WorldConfig, QueryNames ex
 		return this._hasParentHasQueries;
 	}
 
-	hasQuery(name: QueryNames): boolean {
-		return this.queries.has(name);
+	hasQuery(key: QueryNames | ReactiveQueryRef): boolean {
+		return this.queries.has(key);
 	}
 
 	/**
 	 * Add a reactive query
-	 * @param name Unique name for the query
+	 * @param key Unique name or reference for the query
 	 * @param definition Query definition with callbacks
 	 */
 	addQuery<
@@ -100,7 +103,7 @@ export default class ReactiveQueryManager<Cfg extends WorldConfig, QueryNames ex
 		WithoutComponents extends ComponentKey<Cfg> = never,
 		OptionalComponents extends ComponentKey<Cfg> = never,
 	>(
-		name: QueryNames,
+		key: QueryNames | ReactiveQueryRef,
 		definition: ReactiveQueryDefinition<Cfg, WithComponents, WithoutComponents, OptionalComponents>
 	): void {
 		const storedQuery: StoredQuery<Cfg> = {
@@ -108,7 +111,7 @@ export default class ReactiveQueryManager<Cfg extends WorldConfig, QueryNames ex
 			matchingEntities: new Set(),
 		};
 
-		this.queries.set(name, storedQuery);
+		this.queries.set(key, storedQuery);
 
 		// Update parentHas flag
 		if (definition.parentHas?.length) {
@@ -131,11 +134,11 @@ export default class ReactiveQueryManager<Cfg extends WorldConfig, QueryNames ex
 
 	/**
 	 * Remove a reactive query
-	 * @param name Name of the query to remove
+	 * @param key Name or reference of the query to remove
 	 * @returns true if the query existed and was removed
 	 */
-	removeQuery(name: QueryNames): boolean {
-		const result = this.queries.delete(name);
+	removeQuery(key: QueryNames | ReactiveQueryRef): boolean {
+		const result = this.queries.delete(key);
 
 		// Recalculate parentHas flag
 		if (result) {

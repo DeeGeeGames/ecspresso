@@ -1,6 +1,7 @@
 import { createTimer } from 'ecspresso/plugins/scripting/timers';
 import { createCollisionPairHandler } from 'ecspresso/plugins/physics/collision';
 import type { Game } from '../game';
+import { gameplay } from '../groups';
 import type collisionLayers from '../collision-layers';
 
 type Layer = keyof typeof collisionLayers;
@@ -11,7 +12,7 @@ type Layer = keyof typeof collisionLayers;
  */
 export default function registerCombat(world: Game): void {
 	world.addSystem('combat')
-		.inGroup('gameplay')
+		.inGroup(gameplay)
 		.setEventHandlers({
 			collision: createCollisionPairHandler<Game, Layer>({
 				'playerProjectile:enemy': (projectileId, enemyId, ecs) => {

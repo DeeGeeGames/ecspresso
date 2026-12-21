@@ -8,6 +8,7 @@
  * decides when and how to handle death (animations, loot, etc).
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { ComponentsConfig, EventsConfig } from 'ecspresso';
 
@@ -67,7 +68,9 @@ export type HealthWorldConfig =
 
 // ==================== Plugin Options ====================
 
-export interface HealthPluginOptions<G extends string = 'combat'> extends BasePluginOptions<G> {}
+const defaultGroup = 'combat';
+
+export interface HealthPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G> {}
 
 // ==================== Helper Functions ====================
 
@@ -102,6 +105,8 @@ export function createHealthWith(current: number, max: number): Pick<HealthCompo
 
 // ==================== Plugin Factory ====================
 
+const systemLabel = 'health-damage';
+
 /**
  * Create a health plugin for ECSpresso.
  *
@@ -123,21 +128,22 @@ export function createHealthWith(current: number, max: number): Pick<HealthCompo
  * });
  * ```
  */
-export function createHealthPlugin<G extends string = 'combat'>(
-	options?: HealthPluginOptions<G>,
+export function createHealthPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<HealthPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'combat',
 	} = options ?? {};
 
 	return definePlugin('health')
 		.withComponentTypes<HealthComponentTypes>()
 		.withEventTypes<HealthEventTypes>()
-		.withLabels<'health-damage'>()
-		.withGroups<G>()
+		.withLabels(systemLabel)
+		.withGroups(systemGroup)
 		.install((world) => {
 			world
-				.addSystem('health-damage')
+				.addSystem(systemLabel)
 				.inGroup(systemGroup)
 				.setEventHandlers({
 					damage({ data, ecs }) {

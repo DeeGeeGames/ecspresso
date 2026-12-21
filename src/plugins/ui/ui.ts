@@ -20,6 +20,7 @@
  * Future phases will add the message log (Phase 3).
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import type { Container, Graphics, Text } from 'pixi.js';
 import { definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { ComponentsConfig, ResourcesConfig } from '../../type-utils';
@@ -411,15 +412,18 @@ type UIRequires<A extends string = string> =
 	ComponentsConfig<TransformComponentTypes>
 	& ResourcesConfig<BoundsResourceTypes & InputResourceTypes<A>>;
 
-type UILabels =
-	| 'ui-anchor-resolve'
-	| 'ui-interaction'
-	| 'ui-label-sync'
-	| 'ui-panel-sync'
-	| 'ui-progress-sync'
-	| 'ui-message-log-sync';
+const systemLabels = {
+	anchorResolve: 'ui-anchor-resolve',
+	interaction: 'ui-interaction',
+	labelSync: 'ui-label-sync',
+	panelSync: 'ui-panel-sync',
+	progressSync: 'ui-progress-sync',
+	messageLogSync: 'ui-message-log-sync',
+} as const;
 
-export interface UIPluginOptions<G extends string = 'ui'> extends BasePluginOptions<G> {
+const defaultGroup = 'ui';
+
+export interface UIPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G> {
 	/** Priority for the anchor-resolve system in preUpdate (default: 0). */
 	anchorPriority?: number;
 	/** Priority for the pointer hit-test system in preUpdate (default: 200, after input's 100). */
@@ -428,16 +432,24 @@ export interface UIPluginOptions<G extends string = 'ui'> extends BasePluginOpti
 	renderSyncPriority?: number;
 }
 
+const queryNames = {
+	labels: 'ui-labels',
+	panels: 'ui-panels',
+	progressBars: 'ui-progress-bars',
+	messageLogs: 'ui-message-logs',
+} as const;
+
 /**
  * If the input plugin is configured with a literal action-name union, pass
  * that union as the second generic parameter so the writable input resource
  * requirement remains exact.
  */
-export function createUIPlugin<G extends string = 'ui', A extends string = string>(
-	options?: UIPluginOptions<G>,
+export function createUIPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>, A extends string = string>(
+	...args: GroupOptions<UIPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'ui' as G,
 		anchorPriority = 0,
 		interactionPriority = 200,
 		renderSyncPriority = 480,
@@ -446,9 +458,9 @@ export function createUIPlugin<G extends string = 'ui', A extends string = strin
 	return definePlugin('ui')
 		.withComponentTypes<UIComponentTypes>()
 		.withEventTypes<UIEventTypes>()
-		.withLabels<UILabels>()
-		.withGroups<G>()
-		.withReactiveQueryNames<'ui-labels' | 'ui-panels' | 'ui-progress-bars' | 'ui-message-logs'>()
+		.withLabels(...Object.values(systemLabels))
+		.withGroups(systemGroup)
+		.withReactiveQueryNames(...Object.values(queryNames))
 		.requires<UIRequires<A>>()
 		.install((world) => {
 			const labelPool = new Map<number, UILabelRuntime>();
@@ -473,7 +485,7 @@ export function createUIPlugin<G extends string = 'ui', A extends string = strin
 
 			// Anchor resolve: writes localTransform.{x,y} from uiElement + bounds.
 			world
-				.addSystem('ui-anchor-resolve')
+				.addSystem(systemLabels.anchorResolve)
 				.setPriority(anchorPriority)
 				.inPhase('preUpdate')
 				.inGroup(systemGroup)
@@ -504,7 +516,7 @@ export function createUIPlugin<G extends string = 'ui', A extends string = strin
 
 			// Pointer hit-test: reads inputState.pointer, updates uiInteraction.state, emits events.
 			world
-				.addSystem('ui-interaction')
+				.addSystem(systemLabels.interaction)
 				.setPriority(interactionPriority)
 				.inPhase('preUpdate')
 				.inGroup(systemGroup)
@@ -553,14 +565,14 @@ export function createUIPlugin<G extends string = 'ui', A extends string = strin
 			// Registered before labels/progress so panel Graphics sits BEHIND text/fill when an
 			// entity carries multiple visual components (e.g. a button with uiPanel + uiLabel).
 			world
-				.addSystem('ui-panel-sync')
+				.addSystem(systemLabels.panelSync)
 				.setPriority(renderSyncPriority)
 				.inPhase('render')
 				.inGroup(systemGroup)
 				.setOnInitialize(async (ecs) => {
 					const pixi = await import('pixi.js');
 					const rootContainer = ecs.tryGetResource<Container>('rootContainer');
-					ecs.addReactiveQuery('ui-panels', {
+					ecs.addReactiveQuery(queryNames.panels, {
 						with: ['uiPanel', 'uiElement'],
 						onEnter: ({ entity }) => {
 							const g = new pixi.Graphics();
@@ -596,14 +608,14 @@ export function createUIPlugin<G extends string = 'ui', A extends string = strin
 
 			// Progress bar sync.
 			world
-				.addSystem('ui-progress-sync')
+				.addSystem(systemLabels.progressSync)
 				.setPriority(renderSyncPriority)
 				.inPhase('render')
 				.inGroup(systemGroup)
 				.setOnInitialize(async (ecs) => {
 					const pixi = await import('pixi.js');
 					const rootContainer = ecs.tryGetResource<Container>('rootContainer');
-					ecs.addReactiveQuery('ui-progress-bars', {
+					ecs.addReactiveQuery(queryNames.progressBars, {
 						with: ['uiProgressBar', 'uiElement'],
 						onEnter: ({ entity }) => {
 							const g = new pixi.Graphics();
@@ -642,7 +654,7 @@ export function createUIPlugin<G extends string = 'ui', A extends string = strin
 			// Message log sync: registered between progress and label so log text sits over panels
 			// but under foreground labels when widgets overlap.
 			world
-				.addSystem('ui-message-log-sync')
+				.addSystem(systemLabels.messageLogSync)
 				.setPriority(renderSyncPriority)
 				.inPhase('render')
 				.inGroup(systemGroup)
@@ -650,7 +662,7 @@ export function createUIPlugin<G extends string = 'ui', A extends string = strin
 					const pixi = await import('pixi.js');
 					pixiModuleForMessageLog = pixi;
 					const rootContainer = ecs.tryGetResource<Container>('rootContainer');
-					ecs.addReactiveQuery('ui-message-logs', {
+					ecs.addReactiveQuery(queryNames.messageLogs, {
 						with: ['uiMessageLog', 'uiElement'],
 						onEnter: ({ entity }) => {
 							const root = new pixi.Container();
@@ -689,14 +701,14 @@ export function createUIPlugin<G extends string = 'ui', A extends string = strin
 			// Label sync: registered last so Text sits ON TOP of panels and progress bars when an
 			// entity carries multiple visual components.
 			world
-				.addSystem('ui-label-sync')
+				.addSystem(systemLabels.labelSync)
 				.setPriority(renderSyncPriority)
 				.inPhase('render')
 				.inGroup(systemGroup)
 				.setOnInitialize(async (ecs) => {
 					const pixi = await import('pixi.js');
 					const rootContainer = ecs.tryGetResource<Container>('rootContainer');
-					ecs.addReactiveQuery('ui-labels', {
+					ecs.addReactiveQuery(queryNames.labels, {
 						with: ['uiLabel'],
 						onEnter: ({ entity }) => {
 							const label = entity.components.uiLabel;

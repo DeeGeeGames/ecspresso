@@ -1,3 +1,4 @@
+import type { SystemGroupRef } from './system-group-ref';
 import ECSpresso from "./ecspresso";
 import type { WorldConfig, EmptyConfig, WorldConfigFrom } from "./type-utils";
 import type { SystemRef, SystemOrderingOptions } from './system-ref';
@@ -252,6 +253,8 @@ interface System<
 	 * Groups this system belongs to. If any group is disabled, the system will be skipped.
 	 */
 	groups?: string[];
+	/** Activation gates shared by reference across application and plugin systems. */
+	groupRefs?: SystemGroupRef[];
 	/**
 	 * Screens where this system should run. If specified, system only runs
 	 * when current screen is in this list.

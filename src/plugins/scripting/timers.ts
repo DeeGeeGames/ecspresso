@@ -8,6 +8,7 @@
  * by reacting to `justFinished` or in the slot's `onComplete` callback.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 
 // ==================== Event Types ====================
@@ -90,7 +91,9 @@ export const timerSystems = Object.freeze({
 	update: defineSystemRef('scripting.timers.update'),
 });
 
-export interface TimerPluginOptions<G extends string = 'timers'> extends BasePluginOptions<G>, SystemOrderingOptions {}
+const defaultGroup = 'timers';
+
+export interface TimerPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {}
 
 // ==================== Helper Functions ====================
 
@@ -160,6 +163,8 @@ export function createRepeatingTimer<Slots extends string = string>(duration: nu
 
 // ==================== Plugin Factory ====================
 
+const systemLabel = 'timer-update';
+
 /**
  * Create a timer plugin for ECSpresso.
  *
@@ -217,23 +222,24 @@ export function createRepeatingTimer<Slots extends string = string>(duration: nu
  */
 export function createTimerPlugin<
 	Slots extends string = string,
-	G extends string = 'timers',
+	const G extends GroupOption = GroupOption<typeof defaultGroup>,
 >(
-	options?: TimerPluginOptions<G>
+	...args: GroupOptions<TimerPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'timers',
 		priority = 0,
 		phase = 'preUpdate',
 	} = options ?? {};
 
 	return definePlugin('timers')
 		.withComponentTypes<TimerComponentTypes<Slots>>()
-		.withLabels<'timer-update'>()
-		.withGroups<G>()
+		.withLabels(systemLabel)
+		.withGroups(systemGroup)
 		.install((world) => {
 			world
-				.addSystem('timer-update')
+				.addSystem(systemLabel)
 				.withRef(timerSystems.update)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])

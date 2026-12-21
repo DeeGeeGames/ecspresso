@@ -9,6 +9,7 @@
  * Uses the spatial-index plugin for efficient range queries.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { ComponentsConfig, EventsConfig, ResourcesConfig } from 'ecspresso';
 import type { TransformWorldConfig } from '../spatial/transform';
@@ -98,7 +99,9 @@ export const detectionSystems = Object.freeze({
 	scan: defineSystemRef('ai.detection.scan'),
 });
 
-export interface DetectionPluginOptions<G extends string = 'ai'> extends BasePluginOptions<G>, SystemOrderingOptions {}
+const defaultGroup = 'ai';
+
+export interface DetectionPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {}
 
 // ==================== Helper Functions ====================
 
@@ -154,6 +157,8 @@ function compareByDistance(a: DetectedEntry, b: DetectedEntry): number {
 	return a.distanceSq - b.distanceSq;
 }
 
+const systemLabel = 'detection-scan';
+
 /**
  * Create a detection plugin for ECSpresso.
  *
@@ -180,11 +185,12 @@ function compareByDistance(a: DetectedEntry, b: DetectedEntry): number {
  * const nearest = detected?.entities[0];
  * ```
  */
-export function createDetectionPlugin<G extends string = 'ai', L extends string = string>(
-	options?: DetectionPluginOptions<G>,
+export function createDetectionPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>, L extends string = string>(
+	...args: GroupOptions<DetectionPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'ai',
 		priority = 500,
 		phase = 'update',
 	} = options ?? {};
@@ -192,8 +198,8 @@ export function createDetectionPlugin<G extends string = 'ai', L extends string 
 	return definePlugin('detection')
 		.withComponentTypes<DetectionComponentTypes>()
 		.withEventTypes<DetectionEventTypes>()
-		.withLabels<'detection-scan'>()
-		.withGroups<G>()
+		.withLabels(systemLabel)
+		.withGroups(systemGroup)
 		.requires<
 			TransformWorldConfig &
 			ComponentsConfig<Pick<CollisionComponentTypes<L>, 'collisionLayer'>> &
@@ -212,7 +218,7 @@ export function createDetectionPlugin<G extends string = 'ai', L extends string 
 			});
 
 			world
-				.addSystem('detection-scan')
+				.addSystem(systemLabel)
 				.withRef(detectionSystems.scan)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])

@@ -5,6 +5,7 @@
  * and an optional DOM overlay for visual debugging.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { definePlugin } from 'ecspresso';
 import type { DiagnosticsFrame, SystemPhase } from 'ecspresso';
 
@@ -22,9 +23,11 @@ export interface DiagnosticsResourceTypes {
 	diagnostics: DiagnosticsData;
 }
 
-export interface DiagnosticsPluginOptions<G extends string = 'diagnostics'> {
+const defaultGroup = 'diagnostics';
+
+export interface DiagnosticsPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> {
 	/** System group name (default: 'diagnostics') */
-	systemGroup?: G;
+	systemGroup?: G | undefined;
 	/** Enable timing collection on initialize (default: true) */
 	enableTimingOnInit?: boolean;
 	/** Number of frames to sample for FPS average (default: 60) */
@@ -92,19 +95,22 @@ const overlays = new WeakMap<ReadonlyMap<string, number>, Set<() => void>>();
 
 // ==================== Plugin Factory ====================
 
-export function createDiagnosticsPlugin<G extends string = 'diagnostics'>(
-	options?: DiagnosticsPluginOptions<G>,
+const systemLabel = 'diagnostics-collect';
+
+export function createDiagnosticsPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<DiagnosticsPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'diagnostics',
 		enableTimingOnInit = true,
 		fpsSampleCount = 60,
 	} = options ?? {};
 
 	return definePlugin('diagnostics')
 		.withResourceTypes<DiagnosticsResourceTypes>()
-		.withLabels<'diagnostics-collect'>()
-		.withGroups<G>()
+		.withLabels(systemLabel)
+		.withGroups(systemGroup)
 		.install((world, onCleanup) => {
 			const initialData: DiagnosticsData = {
 				fps: 0,
@@ -125,7 +131,7 @@ export function createDiagnosticsPlugin<G extends string = 'diagnostics'>(
 			});
 
 			world
-				.addSystem('diagnostics-collect')
+				.addSystem(systemLabel)
 				.setPriority(-999999)
 				.inPhase('render')
 				.inGroup(systemGroup)

@@ -8,6 +8,28 @@ All notable changes to ECSpresso are documented here. Format loosely follows [Ke
 
 - A Bun benchmark and performance guide compare ordered traversal, lookup by
   domain key and list replacement using existing resources and queries.
+- Use `addSystem(ref)` to bind a system and reuse the same `SystemRef` for
+  ordering, phase and priority changes, and removal. Isometric projection and
+  depth sorting now export their system references.
+- Share a `defineSystemGroupRef()` value across plugin options, application
+  systems and pause controls. Register and remove a dynamic reactive query
+  with one `defineReactiveQueryRef()` value. References work through existing
+  world aliases and have independent bindings in each world.
+- Plugin authors can pass values to `withLabels`, `withGroups` and
+  `withReactiveQueryNames` to infer checked names from the same constants
+  used for registration.
+
+### Breaking changes
+
+- TypeScript now checks names on callback worlds just as it does on the built
+  world. If an application string falls outside a plugin's declared names,
+  create a reference once and pass it to both registration and control calls.
+  For example, use `const move = defineSystemRef('move')`,
+  `world.addSystem(move)` and `ecs.updateSystemPhase(move, 'render')`.
+- Declared plugin names constrain the installer's string registrations.
+  A custom group type on a system plugin also needs its matching option.
+  Pass `createTimerPlugin({ systemGroup: 'gameplay' })` to infer the name,
+  or share a group reference when supplying explicit slot types.
 
 ## 0.27.0
 

@@ -10,6 +10,7 @@
  * logic events.
  */
 
+import { systemGroupFor, type GroupOption, type CollisionGroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin } from 'ecspresso';
 import type { SystemPhase } from 'ecspresso';
 import type { Vector3D } from 'ecspresso';
@@ -86,15 +87,20 @@ export const physics3DSystems = Object.freeze({
 	collide: defineSystemRef('physics.physics3D.collide'),
 });
 
-export interface Physics3DPluginOptions<G extends string = 'physics3D', CG extends string = never> extends SystemOrderingOptions {
+const defaultGroup = 'physics3D';
+
+export interface Physics3DPluginOptions<
+	G extends GroupOption = GroupOption<typeof defaultGroup>,
+	CG extends GroupOption = GroupOption<never>,
+> extends SystemOrderingOptions {
 	/** World gravity vector (default: {x: 0, y: 0, z: 0}) */
 	gravity?: Vector3D;
 	/** System group name (default: 'physics3D') */
-	systemGroup?: G;
+	systemGroup?: G | undefined;
 	/** Additional group for the collision system only (default: none).
 	 * When set, the collision system belongs to both `systemGroup` and this group,
 	 * allowing independent enable/disable of collision detection. */
-	collisionSystemGroup?: CG;
+	collisionSystemGroup?: CG | undefined;
 	/** Priority for integration system (default: 1000) */
 	integrationPriority?: number;
 	/** Priority for collision system (default: 900) */
@@ -362,12 +368,25 @@ function resolvePhysicsContact3D(
 
 type Physics3DProvides<L extends string = never> = Physics3DOwnComponentTypes & Collision3DComponentTypes<L>;
 
-export function createPhysics3DPlugin<L extends string = never, G extends string = 'physics3D', CG extends string = never>(
-	options?: Physics3DPluginOptions<G, CG> & { layers?: LayerFactories<Record<L, readonly string[]>> },
+const systemLabels = {
+	integration: 'physics3D-integration',
+	collision: 'physics3D-collision',
+} as const;
+
+export function createPhysics3DPlugin<
+	L extends string = never,
+	const G extends GroupOption = GroupOption<typeof defaultGroup>,
+	const CG extends GroupOption = GroupOption<never>,
+>(
+	...args: CollisionGroupOptions<
+		Physics3DPluginOptions<G, CG> & { layers?: LayerFactories<Record<L, readonly string[]>> },
+		G, typeof defaultGroup, CG
+	>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
 		gravity = { x: 0, y: 0, z: 0 },
-		systemGroup = 'physics3D',
 		collisionSystemGroup,
 		integrationPriority = 1000,
 		collisionPriority = 900,
@@ -378,8 +397,8 @@ export function createPhysics3DPlugin<L extends string = never, G extends string
 		.withComponentTypes<Physics3DProvides<L>>()
 		.withEventTypes<Physics3DEventTypes>()
 		.withResourceTypes<Physics3DResourceTypes>()
-		.withLabels<'physics3D-integration' | 'physics3D-collision'>()
-		.withGroups<G | CG>()
+		.withLabels(...Object.values(systemLabels))
+		.withGroups(systemGroup, collisionSystemGroup)
 		.requires<Transform3DWorldConfig>()
 		.install((world) => {
 			// rigidBody3D requires velocity3D and force3D — auto-add with zero defaults
@@ -391,7 +410,7 @@ export function createPhysics3DPlugin<L extends string = never, G extends string
 			// ==================== Integration System ====================
 
 			world
-				.addSystem('physics3D-integration')
+				.addSystem(systemLabels.integration)
 				.withRef(physics3DSystems.integrate)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])
@@ -469,13 +488,13 @@ export function createPhysics3DPlugin<L extends string = never, G extends string
 			// ==================== Collision System ====================
 
 			const collisionSystem = world
-				.addSystem('physics3D-collision')
+				.addSystem(systemLabels.collision)
 				.withRef(physics3DSystems.collide)
 				.setPriority(collisionPriority)
 				.inPhase(phase)
 				.inGroup(systemGroup);
 
-			if (collisionSystemGroup) {
+			if (collisionSystemGroup !== undefined) {
 				collisionSystem.inGroup(collisionSystemGroup);
 			}
 

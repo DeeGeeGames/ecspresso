@@ -1,5 +1,5 @@
 import { Graphics } from 'pixi.js';
-import ECSpresso from "ecspresso";
+import ECSpresso, { defineReactiveQueryRef } from "ecspresso";
 import {
 	createRenderer2DPlugin,
 	createGraphicsComponents,
@@ -139,6 +139,7 @@ ecs.addSystem('camera')
 	});
 
 // ==================== Initialize System ====================
+const celestialBodies = defineReactiveQueryRef('celestialBodies');
 ecs.addSystem('initialize')
 	.setOnInitialize((ecs) => {
 		const pixiApp = ecs.getResource('pixiApp');
@@ -157,7 +158,7 @@ ecs.addSystem('initialize')
 			});
 		}
 
-		ecs.addReactiveQuery('celestialBodies', {
+		ecs.addReactiveQuery(celestialBodies, {
 			with: ['celestialBody'],
 			onEnter: scheduleDisplayUpdate,
 			onExit: scheduleDisplayUpdate,

@@ -10,6 +10,7 @@
  * spatialIndex3D resource at runtime and use it for broadphase when present.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { definePlugin, defineSystemRef, type SystemOrderingOptions } from 'ecspresso';
 import type { Transform3DComponentTypes } from './transform3D';
 import {
@@ -93,7 +94,10 @@ type SpatialIndex3DComponentTypes = Transform3DComponentTypes & Spatial3DCollide
 // ==================== Plugin Options ====================
 
 export type SpatialIndex3DPhase = 'fixedUpdate' | 'postUpdate';
-type SpatialIndex3DLabel = `spatial-index3D-rebuild-${SpatialIndex3DPhase}`;
+const systemLabels = {
+	fixedUpdate: 'spatial-index3D-rebuild-fixedUpdate',
+	postUpdate: 'spatial-index3D-rebuild-postUpdate',
+} as const satisfies Record<SpatialIndex3DPhase, string>;
 
 /** Rebuild references are bound only for phases selected by the factory. */
 export const spatialIndex3DSystems = Object.freeze({
@@ -103,11 +107,13 @@ export const spatialIndex3DSystems = Object.freeze({
 	}),
 });
 
-export interface SpatialIndex3DPluginOptions<G extends string = 'spatialIndex3D'> {
+const defaultGroup = 'spatialIndex3D';
+
+export interface SpatialIndex3DPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> {
 	/** Cell size for the spatial hash grid (default: 64) */
 	cellSize?: number;
 	/** System group name (default: 'spatialIndex3D') */
-	systemGroup?: G;
+	systemGroup?: G | undefined;
 	/** Priority for rebuild systems (default: 2000, before collision) */
 	priority?: number;
 	/**
@@ -160,12 +166,13 @@ export interface SpatialIndex3DPluginOptions<G extends string = 'spatialIndex3D'
  * const nearby = si.queryRadius(playerX, playerY, playerZ, 200);
  * ```
  */
-export function createSpatialIndex3DPlugin<G extends string = 'spatialIndex3D'>(
-	options?: SpatialIndex3DPluginOptions<G>,
+export function createSpatialIndex3DPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<SpatialIndex3DPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
 		cellSize = 64,
-		systemGroup = 'spatialIndex3D',
 		priority = 2000,
 		phases = ['fixedUpdate', 'postUpdate'] as const,
 		ordering,
@@ -179,8 +186,8 @@ export function createSpatialIndex3DPlugin<G extends string = 'spatialIndex3D'>(
 	return definePlugin('spatialIndex3D')
 		.withComponentTypes<SpatialIndex3DComponentTypes>()
 		.withResourceTypes<SpatialIndex3DResourceTypes>()
-		.withLabels<SpatialIndex3DLabel>()
-		.withGroups<G>()
+		.withLabels(...Object.values(systemLabels))
+		.withGroups(systemGroup)
 		.install((world) => {
 			const grid = createGrid3D(cellSize);
 			const resource = createSpatialIndex3DResource(grid);
@@ -200,7 +207,7 @@ export function createSpatialIndex3DPlugin<G extends string = 'spatialIndex3D'>(
 				const isPostUpdate = phase === 'postUpdate';
 
 				world
-					.addSystem(`spatial-index3D-rebuild-${phase}`)
+					.addSystem(systemLabels[phase])
 					.withRef(spatialIndex3DSystems.rebuild[phase])
 					.before(...ordering?.[phase]?.before ?? [])
 					.after(...ordering?.[phase]?.after ?? [])

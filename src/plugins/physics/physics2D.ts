@@ -9,6 +9,7 @@
  * the existing collision plugin can still run in postUpdate for game logic events.
  */
 
+import { systemGroupFor, type GroupOption, type CollisionGroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin } from 'ecspresso';
 import type { SystemPhase } from 'ecspresso';
 import type { TransformComponentTypes, TransformWorldConfig } from '../spatial/transform';
@@ -104,15 +105,20 @@ export const physics2DSystems = Object.freeze({
 	collide: defineSystemRef('physics.physics2D.collide'),
 });
 
-export interface Physics2DPluginOptions<G extends string = 'physics2D', CG extends string = never> extends SystemOrderingOptions {
+const defaultGroup = 'physics2D';
+
+export interface Physics2DPluginOptions<
+	G extends GroupOption = GroupOption<typeof defaultGroup>,
+	CG extends GroupOption = GroupOption<never>,
+> extends SystemOrderingOptions {
 	/** World gravity vector (default: {x: 0, y: 0}) */
 	gravity?: Vector2D;
 	/** System group name (default: 'physics2D') */
-	systemGroup?: G;
+	systemGroup?: G | undefined;
 	/** Additional group for the collision system only (default: none).
 	 * When set, the collision system belongs to both `systemGroup` and this group,
 	 * allowing independent enable/disable of collision detection. */
-	collisionSystemGroup?: CG;
+	collisionSystemGroup?: CG | undefined;
 	/** Priority for integration system (default: 1000) */
 	integrationPriority?: number;
 	/** Priority for collision system (default: 900) */
@@ -361,12 +367,25 @@ function resolvePhysicsContact(
 
 type Physics2DProvides<L extends string = never> = Physics2DOwnComponentTypes & CollisionComponentTypes<L>;
 
-export function createPhysics2DPlugin<L extends string = string, G extends string = 'physics2D', CG extends string = never>(
-	options?: Physics2DPluginOptions<G, CG> & { layers?: LayerFactories<Record<L, readonly string[]>> },
+const systemLabels = {
+	integration: 'physics2D-integration',
+	collision: 'physics2D-collision',
+} as const;
+
+export function createPhysics2DPlugin<
+	L extends string = string,
+	const G extends GroupOption = GroupOption<typeof defaultGroup>,
+	const CG extends GroupOption = GroupOption<never>,
+>(
+	...args: CollisionGroupOptions<
+		Physics2DPluginOptions<G, CG> & { layers?: LayerFactories<Record<L, readonly string[]>> },
+		G, typeof defaultGroup, CG
+	>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
 		gravity = { x: 0, y: 0 },
-		systemGroup = 'physics2D',
 		collisionSystemGroup,
 		integrationPriority = 1000,
 		collisionPriority = 900,
@@ -377,8 +396,8 @@ export function createPhysics2DPlugin<L extends string = string, G extends strin
 		.withComponentTypes<Physics2DProvides<L>>()
 		.withEventTypes<Physics2DEventTypes>()
 		.withResourceTypes<Physics2DResourceTypes>()
-		.withLabels<'physics2D-integration' | 'physics2D-collision'>()
-		.withGroups<G | CG>()
+		.withLabels(...Object.values(systemLabels))
+		.withGroups(systemGroup, collisionSystemGroup)
 		.requires<TransformWorldConfig>()
 		.install((world) => {
 			// rigidBody requires velocity and force — auto-add with zero defaults
@@ -390,7 +409,7 @@ export function createPhysics2DPlugin<L extends string = string, G extends strin
 			// ==================== Integration System ====================
 
 			world
-				.addSystem('physics2D-integration')
+				.addSystem(systemLabels.integration)
 				.withRef(physics2DSystems.integrate)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])
@@ -461,13 +480,13 @@ export function createPhysics2DPlugin<L extends string = string, G extends strin
 			// ==================== Collision System ====================
 
 			const collisionSystem = world
-				.addSystem('physics2D-collision')
+				.addSystem(systemLabels.collision)
 				.withRef(physics2DSystems.collide)
 				.setPriority(collisionPriority)
 				.inPhase(phase)
 				.inGroup(systemGroup);
 
-			if (collisionSystemGroup) {
+			if (collisionSystemGroup !== undefined) {
 				collisionSystem.inGroup(collisionSystemGroup);
 			}
 

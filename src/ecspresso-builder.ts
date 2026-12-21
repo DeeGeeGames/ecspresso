@@ -23,6 +23,25 @@ type FinalizeBuiltinResources<Cfg extends WorldConfig, AG extends string> = {
 	readonly screens: Cfg['screens'];
 };
 
+// Callbacks see the names contributed up to this step in the builder chain.
+type KnownNames<N extends string> = [N] extends [never] ? string : N;
+type BuilderWorld<Cfg extends WorldConfig, L extends string, G extends string, A extends string, Q extends string> =
+	ECSpresso<Cfg, KnownNames<L>, KnownNames<G>, KnownNames<A>, KnownNames<Q>>;
+
+type ScreenSetup<Cfg extends WorldConfig> = {
+	readonly components: Cfg['components'];
+	readonly events: Cfg['events'];
+	readonly resources: Cfg['resources'];
+	readonly assets: Cfg['assets'];
+	readonly screens: Record<string, ScreenDefinition>;
+};
+
+type ResourceInput<Value, World, Key extends string> =
+	| Value
+	| ((context: World) => Value | Promise<Value>)
+	| ResourceFactoryWithDeps<Value, World, Key>
+	| ResourceDirectValue<Value>;
+
 /**
 	* Builder class for ECSpresso that provides fluent type-safe plugin installation.
 	* Handles type checking during build process to ensure type safety.
@@ -156,11 +175,19 @@ export class ECSpressoBuilder<
 	 */
 	withResource<K extends keyof Cfg['resources'] & string>(
 		key: K,
-		resource: Cfg['resources'][K] | ((context: ECSpresso<Cfg>) => Cfg['resources'][K] | Promise<Cfg['resources'][K]>) | ResourceFactoryWithDeps<Cfg['resources'][K], ECSpresso<Cfg>, keyof Cfg['resources'] & string> | ResourceDirectValue<Cfg['resources'][K]>
+		resource: ResourceInput<
+			Cfg['resources'][K],
+			BuilderWorld<Cfg, Labels, Groups, AssetGroupNames, ReactiveQueryNames>,
+			keyof Cfg['resources'] & string
+		>
 	): ECSpressoBuilder<Cfg, Labels, Groups, AssetGroupNames, ReactiveQueryNames>;
 	withResource<K extends string, V>(
 		key: K & ([K] extends [keyof Cfg['resources']] ? [V] extends [Cfg['resources'][K & keyof Cfg['resources']]] ? string : never : string),
-		resource: V | ((context: ECSpresso<WithResources<Cfg, Record<K, V>>>) => V | Promise<V>) | ResourceFactoryWithDeps<V, ECSpresso<WithResources<Cfg, Record<K, V>>>, keyof (Cfg['resources'] & Record<K, V>) & string> | ResourceDirectValue<V>
+		resource: ResourceInput<
+			V,
+			BuilderWorld<WithResources<Cfg, Record<K, V>>, Labels, Groups, AssetGroupNames, ReactiveQueryNames>,
+			keyof (Cfg['resources'] & Record<K, V>) & string
+		>
 	): ECSpressoBuilder<WithResources<Cfg, Record<K, V>>, Labels, Groups, AssetGroupNames, ReactiveQueryNames>;
 	withResource(key: string, resource: unknown): ECSpressoBuilder<any, Labels, Groups, AssetGroupNames, ReactiveQueryNames> {
 		this.pendingResources.push({ key, value: resource });
@@ -242,19 +269,9 @@ export class ECSpressoBuilder<
 	 * @returns This builder with updated screen types
 	 */
 	withScreens<NewS extends Record<string, ScreenDefinition<any, any>>>(
-		configurator: (screens: ScreenConfigurator<{}, ECSpresso<{
-			readonly components: Cfg['components'];
-			readonly events: Cfg['events'];
-			readonly resources: Cfg['resources'];
-			readonly assets: Cfg['assets'];
-			readonly screens: Record<string, ScreenDefinition>;
-		}>>) => ScreenConfigurator<NewS, ECSpresso<{
-			readonly components: Cfg['components'];
-			readonly events: Cfg['events'];
-			readonly resources: Cfg['resources'];
-			readonly assets: Cfg['assets'];
-			readonly screens: Record<string, ScreenDefinition>;
-		}>>
+		configurator: (
+			screens: ScreenConfigurator<{}, BuilderWorld<ScreenSetup<Cfg>, Labels, Groups, AssetGroupNames, ReactiveQueryNames>>
+		) => ScreenConfigurator<NewS, BuilderWorld<ScreenSetup<Cfg>, Labels, Groups, AssetGroupNames, ReactiveQueryNames>>
 	): ECSpressoBuilder<{
 		readonly components: Cfg['components'];
 		readonly events: Cfg['events'];
@@ -262,13 +279,7 @@ export class ECSpressoBuilder<
 		readonly assets: Cfg['assets'];
 		readonly screens: Cfg['screens'] & NewS;
 	}, Labels, Groups, AssetGroupNames, ReactiveQueryNames> {
-		const screenConfig = createScreenConfigurator<{}, ECSpresso<{
-			readonly components: Cfg['components'];
-			readonly events: Cfg['events'];
-			readonly resources: Cfg['resources'];
-			readonly assets: Cfg['assets'];
-			readonly screens: Record<string, ScreenDefinition>;
-		}>>();
+		const screenConfig = createScreenConfigurator<{}, BuilderWorld<ScreenSetup<Cfg>, Labels, Groups, AssetGroupNames, ReactiveQueryNames>>();
 		configurator(screenConfig);
 		this.screenConfigurator = screenConfig as unknown as ScreenConfiguratorImpl<Cfg['screens']>;
 		return this as unknown as ECSpressoBuilder<{
@@ -301,12 +312,9 @@ export class ECSpressoBuilder<
 	/**
 		* Complete the build process and return the built ECSpresso instance
 	*/
-	build(): ECSpresso<
-		FinalizeBuiltinResources<Cfg, [AssetGroupNames] extends [never] ? string : AssetGroupNames>,
-		[Labels] extends [never] ? string : Labels,
-		[Groups] extends [never] ? string : Groups,
-		[AssetGroupNames] extends [never] ? string : AssetGroupNames,
-		[ReactiveQueryNames] extends [never] ? string : ReactiveQueryNames
+	build(): BuilderWorld<
+		FinalizeBuiltinResources<Cfg, KnownNames<AssetGroupNames>>,
+		Labels, Groups, AssetGroupNames, ReactiveQueryNames
 	> {
 		const ecspresso = new ECSpresso() as ECSpresso<Cfg>;
 

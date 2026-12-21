@@ -9,6 +9,7 @@
  * This plugin declares only `spriteAnimation` as its component type.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { BaseWorld } from 'ecspresso';
 import type { Spritesheet, SpritesheetData, Texture, TextureSource } from 'pixi.js';
@@ -102,7 +103,9 @@ export const spriteAnimationSystems = Object.freeze({
 	update: defineSystemRef('rendering.sprite-animation.update'),
 });
 
-export interface SpriteAnimationPluginOptions<G extends string = 'spriteAnimation'> extends BasePluginOptions<G>, SystemOrderingOptions {}
+const defaultGroup = 'spriteAnimation';
+
+export interface SpriteAnimationPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {}
 
 // ==================== Helper Functions ====================
 
@@ -374,6 +377,8 @@ function processFrameAdvancement(
 
 // ==================== Plugin Factory ====================
 
+const systemLabel = 'sprite-animation-update';
+
 /**
  * Create a sprite animation plugin for ECSpresso.
  *
@@ -386,23 +391,24 @@ function processFrameAdvancement(
  * - Change detection via markChanged
  */
 export function createSpriteAnimationPlugin<
-	G extends string = 'spriteAnimation',
+	const G extends GroupOption = GroupOption<typeof defaultGroup>,
 >(
-	options?: SpriteAnimationPluginOptions<G>,
+	...args: GroupOptions<SpriteAnimationPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'spriteAnimation',
 		priority = 0,
 		phase = 'update',
 	} = options ?? {};
 
 	return definePlugin('spriteAnimation')
 		.withComponentTypes<SpriteAnimationComponentTypes>()
-		.withLabels<'sprite-animation-update'>()
-		.withGroups<G>()
+		.withLabels(systemLabel)
+		.withGroups(systemGroup)
 		.install((world) => {
 			world
-				.addSystem('sprite-animation-update')
+				.addSystem(systemLabel)
 				.withRef(spriteAnimationSystems.update)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])

@@ -10,6 +10,7 @@
  * side-storage Map for PixiJS objects, kit pattern for typed helpers.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { BaseWorld } from 'ecspresso';
 import type { ComponentsConfig } from '../../type-utils';
@@ -172,7 +173,9 @@ export const particleSystems = Object.freeze({
 	sync: defineSystemRef('rendering.particles.sync'),
 });
 
-export interface ParticlePluginOptions<G extends string = 'particles'> extends BasePluginOptions<G>, SystemOrderingOptions {}
+const defaultGroup = 'particles';
+
+export interface ParticlePluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {}
 
 // ==================== Pure Functions (Simulation Engine) ====================
 
@@ -585,9 +588,14 @@ export const particlePresets = {
 
 // ==================== Plugin Factory ====================
 
-type ParticleLabels = 'particle-update' | 'particle-render-sync';
+const systemLabels = {
+	update: 'particle-update',
+	renderSync: 'particle-render-sync',
+} as const;
 
 type ParticleRequires = ComponentsConfig<TransformComponentTypes & { renderLayer: string }>;
+
+const queryName = 'particle-emitters';
 
 /**
  * Create a particle system plugin for ECSpresso.
@@ -603,21 +611,22 @@ type ParticleRequires = ComponentsConfig<TransformComponentTypes & { renderLayer
  * Renderer2D is a required dependency.
  */
 export function createParticlePlugin<
-	G extends string = 'particles',
+	const G extends GroupOption = GroupOption<typeof defaultGroup>,
 >(
-	options?: ParticlePluginOptions<G>,
+	...args: GroupOptions<ParticlePluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'particles',
 		priority = 0,
 		phase = 'update',
 	} = options ?? {};
 
 	return definePlugin('particles')
 		.withComponentTypes<ParticleComponentTypes>()
-		.withLabels<ParticleLabels>()
-		.withGroups<G>()
-		.withReactiveQueryNames<'particle-emitters'>()
+		.withLabels(...Object.values(systemLabels))
+		.withGroups(systemGroup)
+		.withReactiveQueryNames(queryName)
 		.requires<ParticleRequires>()
 		.install((world) => {
 			// Side storage for runtime particle data
@@ -644,7 +653,7 @@ export function createParticlePlugin<
 
 			// ==================== Particle Update System ====================
 			world
-				.addSystem('particle-update')
+				.addSystem(systemLabels.update)
 				.withRef(particleSystems.update)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])
@@ -694,7 +703,7 @@ export function createParticlePlugin<
 
 			// ==================== Particle Render Sync System ====================
 			world
-				.addSystem('particle-render-sync')
+				.addSystem(systemLabels.renderSync)
 				.withRef(particleSystems.sync)
 				.setPriority(400)
 				.inPhase('render')
@@ -709,7 +718,7 @@ export function createParticlePlugin<
 					const rootContainer = ecs.tryGetResource<{ addChild(child: unknown): void }>('rootContainer');
 
 					// Reactive query for particleEmitter component
-					ecs.addReactiveQuery('particle-emitters', {
+					ecs.addReactiveQuery(queryName, {
 						with: ['particleEmitter'],
 						onEnter: ({ entity }) => {
 							const emitter = entity.components.particleEmitter;

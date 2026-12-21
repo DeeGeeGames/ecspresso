@@ -9,6 +9,7 @@
  * regardless of source.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { definePlugin, type BasePluginOptions } from 'ecspresso';
 import type ECSpresso from 'ecspresso';
 import type { AssetsConfig, ComponentsConfig, ResourcesConfig } from '../../type-utils';
@@ -235,7 +236,9 @@ export type TilemapWorldConfig =
 	ComponentsConfig<TilemapComponentTypes>
 	& ResourcesConfig<TilemapResourceTypes>;
 
-export interface TilemapPluginOptions<G extends string = 'rendering'> extends BasePluginOptions<G> {
+const defaultGroup = 'rendering';
+
+export interface TilemapPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G> {
 	/** Optional collision layer name. When set, solid tiles auto-spawn `aabbCollider` strips. */
 	collisionLayer?: string;
 	/** Layers the auto-generated tile bodies collide with. */
@@ -528,18 +531,18 @@ interface CollisionSpawnShape {
 
 type TilemapWorld = ECSpresso<TilemapWorldConfig>;
 
-type TilemapLabels = never;
-
-export function createTilemapPlugin<G extends string = 'rendering'>(
-	options: TilemapPluginOptions<G> = {},
+export function createTilemapPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<TilemapPluginOptions<G>, G, typeof defaultGroup>
 ) {
-	const { collisionLayer, collidesWith } = options;
+	const [options] = args;
+	const { collisionLayer, collidesWith } = options ?? {};
+	// Preserve the declared group for applications that register their own tilemap systems.
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 
 	return definePlugin('tilemap')
 		.withComponentTypes<TilemapComponentTypes>()
 		.withResourceTypes<TilemapResourceTypes>()
-		.withLabels<TilemapLabels>()
-		.withGroups<G>()
+		.withGroups(systemGroup)
 		.install((world: TilemapWorld) => {
 			const entries = new Map<string, LoadedTilemap>();
 			const colliderEntitiesByKey = new Map<string, number[]>();

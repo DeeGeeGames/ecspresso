@@ -8,6 +8,7 @@
  * shots resolve their own endpoint or swept contacts during movement.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { ComponentsConfig, EventsConfig, Vector2D } from 'ecspresso';
 import type { LocalTransform, TransformWorldConfig } from '../spatial/transform';
@@ -102,7 +103,9 @@ export interface ProjectileContact<L extends string = string> {
 	readonly contacts: readonly ColliderHit<L>[];
 }
 
-export interface ProjectilePluginOptions<G extends string = 'combat', L extends string = string> extends BasePluginOptions<G>, SystemOrderingOptions {
+const defaultGroup = 'combat';
+
+export interface ProjectilePluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>, L extends string = string> extends BasePluginOptions<G>, SystemOrderingOptions {
 	/**
 	 * For shots using travel limits, sweeps or an explicit hit policy.
 	 * Ignore skips a contact, continue publishes and pierces, and remove
@@ -211,6 +214,12 @@ export function createProjectileDirection(x: number, y: number): Pick<Projectile
 
 // ==================== Plugin Factory ====================
 
+const systemLabels = {
+	homing: 'projectile-homing',
+	linear: 'projectile-linear',
+	collision: 'projectile-collision',
+} as const;
+
 /**
  * Create a projectile plugin for ECSpresso.
  *
@@ -234,11 +243,12 @@ export function createProjectileDirection(x: number, y: number): Pick<Projectile
  * });
  * ```
  */
-export function createProjectilePlugin<G extends string = 'combat', L extends string = string>(
-	options?: ProjectilePluginOptions<G, L>,
+export function createProjectilePlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>, L extends string = string>(
+	...args: GroupOptions<ProjectilePluginOptions<G, L>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'combat',
 		priority = 300,
 		phase = 'update',
 		publishDamage = true,
@@ -247,8 +257,8 @@ export function createProjectilePlugin<G extends string = 'combat', L extends st
 	return definePlugin('projectile')
 		.withComponentTypes<ProjectileComponentTypes>()
 		.withEventTypes<ProjectileEventTypes>()
-		.withLabels<'projectile-homing' | 'projectile-linear' | 'projectile-collision'>()
-		.withGroups<G>()
+		.withLabels(...Object.values(systemLabels))
+		.withGroups(systemGroup)
 		.requires<
 			TransformWorldConfig &
 			EventsConfig<CollisionEventTypes<L>>
@@ -322,7 +332,7 @@ export function createProjectilePlugin<G extends string = 'combat', L extends st
 
 			// Homing projectiles — track target position each frame
 			world
-				.addSystem('projectile-homing')
+				.addSystem(systemLabels.homing)
 				.withRef(projectileSystems.homing)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])
@@ -381,7 +391,7 @@ export function createProjectilePlugin<G extends string = 'combat', L extends st
 
 			// Linear projectiles — move in fixed direction
 			world
-				.addSystem('projectile-linear')
+				.addSystem(systemLabels.linear)
 				.withRef(projectileSystems.linear)
 				.setPriority(priority)
 				.inPhase(phase)
@@ -409,7 +419,7 @@ export function createProjectilePlugin<G extends string = 'combat', L extends st
 
 			// Collision integration — route collision events to projectileHit + damage
 			world
-				.addSystem('projectile-collision')
+				.addSystem(systemLabels.collision)
 				.inGroup(systemGroup)
 				.setEventHandlers({
 					collision({ data, ecs }) {

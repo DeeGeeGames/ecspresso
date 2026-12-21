@@ -6,6 +6,7 @@
  * Supports destroy, clamp, and wrap behaviors.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { TransformWorldConfig } from './transform';
 
@@ -105,10 +106,12 @@ export const boundsSystems = Object.freeze({
 	wrap: defineSystemRef('spatial.bounds.wrap'),
 });
 
+const defaultGroup = 'physics';
+
 /**
  * Configuration options for the bounds plugin.
  */
-export interface BoundsPluginOptions<G extends string = 'physics'> extends BasePluginOptions<G>, SystemOrderingOptions {
+export interface BoundsPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {
 	/** Resource key for bounds rectangle (default: 'bounds') */
 	boundsResourceKey?: string;
 	/** Whether to auto-remove entities when out of bounds (default: true) */
@@ -204,6 +207,12 @@ export function createWrapAtBounds(padding?: number): Pick<BoundsComponentTypes,
 
 // ==================== Plugin Factory ====================
 
+const systemLabels = {
+	destroy: 'bounds-destroy',
+	clamp: 'bounds-clamp',
+	wrap: 'bounds-wrap',
+} as const;
+
 /**
  * Create a bounds plugin for ECSpresso.
  *
@@ -232,11 +241,12 @@ export function createWrapAtBounds(padding?: number): Pick<BoundsComponentTypes,
  * });
  * ```
  */
-export function createBoundsPlugin<ResourceTypes extends BoundsResourceTypes = BoundsResourceTypes, G extends string = 'physics'>(
-	options?: BoundsPluginOptions<G>
+export function createBoundsPlugin<ResourceTypes extends BoundsResourceTypes = BoundsResourceTypes, const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<BoundsPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'physics',
 		priority = 50,
 		boundsResourceKey = 'bounds',
 		autoRemove = true,
@@ -247,13 +257,13 @@ export function createBoundsPlugin<ResourceTypes extends BoundsResourceTypes = B
 		.withComponentTypes<BoundsComponentTypes>()
 		.withEventTypes<BoundsEventTypes>()
 		.withResourceTypes<ResourceTypes>()
-		.withLabels<'bounds-destroy' | 'bounds-clamp' | 'bounds-wrap'>()
-		.withGroups<G>()
+		.withLabels(...Object.values(systemLabels))
+		.withGroups(systemGroup)
 		.requires<TransformWorldConfig>()
 		.install((world) => {
 			// Destroy out of bounds system
 			world
-				.addSystem('bounds-destroy')
+				.addSystem(systemLabels.destroy)
 				.withRef(boundsSystems.destroy)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])
@@ -290,7 +300,7 @@ export function createBoundsPlugin<ResourceTypes extends BoundsResourceTypes = B
 
 			// Clamp to bounds system
 			world
-				.addSystem('bounds-clamp')
+				.addSystem(systemLabels.clamp)
 				.withRef(boundsSystems.clamp)
 				.setPriority(priority - 1)
 				.inPhase(phase)
@@ -336,7 +346,7 @@ export function createBoundsPlugin<ResourceTypes extends BoundsResourceTypes = B
 
 			// Wrap at bounds system
 			world
-				.addSystem('bounds-wrap')
+				.addSystem(systemLabels.wrap)
 				.withRef(boundsSystems.wrap)
 				.setPriority(priority - 2)
 				.inPhase(phase)

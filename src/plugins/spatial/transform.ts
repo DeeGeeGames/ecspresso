@@ -7,6 +7,7 @@
  * @see https://docs.rs/bevy/latest/bevy/transform/components/struct.GlobalTransform.html
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type ECSpresso from 'ecspresso';
 import type { ComponentsConfig } from '../../type-utils';
@@ -67,10 +68,12 @@ export const transformSystems = Object.freeze({
 	propagate: defineSystemRef('spatial.transform.propagate'),
 });
 
+const defaultGroup = 'transform';
+
 /**
  * Configuration options for the transform plugin.
  */
-export interface TransformPluginOptions<G extends string = 'transform'> extends BasePluginOptions<G>, SystemOrderingOptions {}
+export interface TransformPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {}
 
 // ==================== Default Values ====================
 
@@ -205,6 +208,8 @@ export function createTransform(
 
 // ==================== Plugin Factory ====================
 
+const systemLabel = 'transform-propagation';
+
 /**
  * Create a transform plugin for ECSpresso.
  *
@@ -228,19 +233,20 @@ export function createTransform(
  * });
  * ```
  */
-export function createTransformPlugin<G extends string = 'transform'>(
-	options?: TransformPluginOptions<G>
+export function createTransformPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<TransformPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'transform',
 		priority = 500,
 		phase = 'postUpdate',
 	} = options ?? {};
 
 	return definePlugin('transform')
 		.withComponentTypes<TransformComponentTypes>()
-		.withLabels<'transform-propagation'>()
-		.withGroups<G>()
+		.withLabels(systemLabel)
+		.withGroups(systemGroup)
 		.install((world) => {
 			// localTransform requires worldTransform — initialize from localTransform values
 			world.registerRequired('localTransform', 'worldTransform', (lt) => ({
@@ -251,7 +257,7 @@ export function createTransformPlugin<G extends string = 'transform'>(
 			const hierarchyVisited = new Set<number>();
 
 			world
-				.addSystem('transform-propagation')
+				.addSystem(systemLabel)
 				.withRef(transformSystems.propagate)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])

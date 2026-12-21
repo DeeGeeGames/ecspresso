@@ -123,6 +123,12 @@ const detection = createDetectionPlugin({
 });
 ```
 
+Pass a reference from these catalogs to `removeSystem`, `updateSystemPhase`
+or `updateSystemPriority` as well as ordering methods. The isometric subpaths
+also export `isoProjectionSystems.project`, `isoProjectionSystems.cameraSync`
+(with `camera: true`), `isoDepthSortSystems.initialize` and `isoDepthSortSystems.sort`.
+Ordering edges do not change initialization order.
+
 Camera, renderer, UI, isometric and diagnostics plugins retain their existing
 pipelines without this configurable-primary API. Health and tilemap
 plugins have reactive/event responsibilities rather than a primary processing

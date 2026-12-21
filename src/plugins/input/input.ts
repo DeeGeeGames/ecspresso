@@ -13,6 +13,7 @@
  * so edge detection costs nothing beyond one `.add()` per active action.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions, type Vector2D } from 'ecspresso';
 
 import { createVirtualInput, type VirtualInput } from './virtual-input';
@@ -324,7 +325,9 @@ export const inputSystems = Object.freeze({
 	update: defineSystemRef('input.input.update'),
 });
 
-export interface InputPluginOptions<A extends string = string, G extends string = 'input'> extends BasePluginOptions<G>, SystemOrderingOptions {
+const defaultGroup = 'input';
+
+export interface InputPluginOptions<A extends string = string, G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {
 	/** Retain up to 256 transitions per map between eligible fixed steps. */
 	fixed?: boolean;
 	/** Initial unified action map. */
@@ -693,6 +696,8 @@ function makeActionState<A extends string>(slot: ActionSlot<A>): ActionState<A> 
 
 // ==================== Plugin Factory ====================
 
+const systemLabel = 'input-state';
+
 /**
  * Create an input plugin for ECSpresso.
  *
@@ -728,11 +733,12 @@ function makeActionState<A extends string>(slot: ActionSlot<A>): ActionState<A> 
  * if (input.gamepads[0].isDown(0)) { ... }                       // raw pad 0 A-button
  * ```
  */
-export function createInputPlugin<A extends string = string, G extends string = 'input'>(
-	options?: InputPluginOptions<A, G>
+export function createInputPlugin<A extends string = string, const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<InputPluginOptions<A, G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'input',
 		priority = 100,
 		phase = 'preUpdate',
 		target = globalThis,
@@ -762,8 +768,8 @@ export function createInputPlugin<A extends string = string, G extends string = 
 
 	return definePlugin('input')
 		.withResourceTypes<InputResourceTypes<A>>()
-		.withLabels<'input-state'>()
-		.withGroups<G>()
+		.withLabels(systemLabel)
+		.withGroups(systemGroup)
 		.install((world) => {
 			// Option default casts: option defaults of `{}` don't structurally satisfy a narrow `ActionMap<A>`,
 			// but at this boundary we know the user either supplied a valid map or is using A = string.
@@ -1129,7 +1135,7 @@ export function createInputPlugin<A extends string = string, G extends string = 
 			world.addResource('inputState', inputState);
 
 			world
-				.addSystem('input-state')
+				.addSystem(systemLabel)
 				.withRef(inputSystems.update)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])

@@ -29,6 +29,11 @@ The tween entry point also exports the standard easing functions and `EasingFn` 
 
 ## Processing References
 
+The same references work with `updateSystemPhase`, `updateSystemPriority`
+and `removeSystem`. Use [a shared group reference](systems.md#controlling-application-systems)
+in `systemGroup` or the physics plugins' `collisionSystemGroup` to pause systems
+across plugin boundaries.
+
 Import each catalog from `ecspresso/plugins/<subpath>` in this table. Factory
 `before` / `after` options apply only to the listed primary processing system.
 Secondary references are individual processing points, not groups or passes.
@@ -88,10 +93,16 @@ const detection = createDetectionPlugin({
 });
 ```
 
+The `isometric/projection` subpath exports `isoProjectionSystems.project` and
+`isoProjectionSystems.cameraSync` (bound when `camera: true`). The
+`isometric/depth-sort` subpath exports `isoDepthSortSystems.initialize`
+and `isoDepthSortSystems.sort`. Ordering edges leave initialization order unchanged.
+
 Camera, renderer, UI, isometric and diagnostics plugins retain their existing
 pipelines without this configurable-primary API. Health and tilemap
-plugins have reactive/event responsibilities rather than a primary processing
-system. Ordering does not change their lifecycle, command visibility or event
+plugins provide event handlers and resources. Tilemap retains its declared
+group (default `rendering`) for application systems and registers no systems
+of its own. Ordering does not change lifecycle, command visibility or event
 semantics. Catalogs do not represent plugin-installation dependencies or activate
 disabled systems. See [explicit processing order](systems.md#explicit-processing-order).
 

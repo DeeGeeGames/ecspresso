@@ -9,6 +9,7 @@
  * then converts back to Euler for storage.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type ECSpresso from 'ecspresso';
 import type { ComponentsConfig } from '../../type-utils';
@@ -71,10 +72,12 @@ export const transform3DSystems = Object.freeze({
 	propagate: defineSystemRef('spatial.transform3D.propagate'),
 });
 
+const defaultGroup = 'transform3d';
+
 /**
  * Configuration options for the 3D transform plugin.
  */
-export interface Transform3DPluginOptions<G extends string = 'transform3d'> extends BasePluginOptions<G>, SystemOrderingOptions {}
+export interface Transform3DPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {}
 
 // ==================== Default Values ====================
 
@@ -289,6 +292,8 @@ function quatToEuler(q: Quat): Euler3 {
 
 // ==================== Plugin Factory ====================
 
+const systemLabel = 'transform3d-propagation';
+
 /**
  * Create a 3D transform plugin for ECSpresso.
  *
@@ -311,19 +316,20 @@ function quatToEuler(q: Quat): Euler3 {
  * });
  * ```
  */
-export function createTransform3DPlugin<G extends string = 'transform3d'>(
-	options?: Transform3DPluginOptions<G>,
+export function createTransform3DPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<Transform3DPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'transform3d',
 		priority = 500,
 		phase = 'postUpdate',
 	} = options ?? {};
 
 	return definePlugin('transform3d')
 		.withComponentTypes<Transform3DComponentTypes>()
-		.withLabels<'transform3d-propagation'>()
-		.withGroups<G>()
+		.withLabels(systemLabel)
+		.withGroups(systemGroup)
 		.install((world) => {
 			// localTransform3D requires worldTransform3D — initialize from localTransform3D values
 			world.registerRequired('localTransform3D', 'worldTransform3D', (lt) => ({
@@ -336,7 +342,7 @@ export function createTransform3DPlugin<G extends string = 'transform3d'>(
 			const hierarchyVisited = new Set<number>();
 
 			world
-				.addSystem('transform3d-propagation')
+				.addSystem(systemLabel)
 				.withRef(transform3DSystems.propagate)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])

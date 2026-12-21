@@ -21,6 +21,7 @@
  *   Leaves     — action (tick → NodeStatus, optional onAbort), condition (predicate)
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions, type BaseWorld, type ComponentsConfig, type EventsConfig } from 'ecspresso';
 
 // ==================== NodeStatus ====================
@@ -679,12 +680,16 @@ export const behaviorTreeSystems = Object.freeze({
 	update: defineSystemRef('ai.behavior-tree.update'),
 });
 
+const defaultGroup = 'ai';
+
 /**
  * Configuration options for the behavior tree plugin.
  */
-export interface BehaviorTreePluginOptions<G extends string = 'ai'> extends BasePluginOptions<G>, SystemOrderingOptions {}
+export interface BehaviorTreePluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {}
 
 // ==================== Plugin Factory ====================
+
+const systemLabel = 'behavior-tree-update';
 
 /**
  * Create a behavior tree plugin for ECSpresso.
@@ -717,11 +722,12 @@ export interface BehaviorTreePluginOptions<G extends string = 'ai'> extends Base
  * });
  * ```
  */
-export function createBehaviorTreePlugin<G extends string = 'ai'>(
-	options?: BehaviorTreePluginOptions<G>,
+export function createBehaviorTreePlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<BehaviorTreePluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'ai',
 		priority = 0,
 		phase = 'update',
 	} = options ?? {};
@@ -729,8 +735,8 @@ export function createBehaviorTreePlugin<G extends string = 'ai'>(
 	return definePlugin('behaviorTree')
 		.withComponentTypes<BehaviorTreeComponentTypes>()
 		.withEventTypes<BehaviorTreeEventTypes>()
-		.withLabels<'behavior-tree-update'>()
-		.withGroups<G>()
+		.withLabels(systemLabel)
+		.withGroups(systemGroup)
 		.install((world) => {
 			// Dispose: abort running node on entity removal
 			world.registerDispose('behaviorTree', ({ value, entityId }) => {
@@ -749,7 +755,7 @@ export function createBehaviorTreePlugin<G extends string = 'ai'>(
 			});
 
 			world
-				.addSystem('behavior-tree-update')
+				.addSystem(systemLabel)
 				.withRef(behaviorTreeSystems.update)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])

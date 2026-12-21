@@ -16,5 +16,7 @@ export { type Plugin, type BasePluginOptions, type PluginCleanup, type PluginCle
 export type { CleanupControl } from './cleanup-control';
 export type { SystemDefaults, SystemRegistrar, SystemRegistrarOf } from './system-registrar';
 export { defineSystemRef, type SystemRef, type SystemOrderingOptions } from './system-ref';
+export { defineSystemGroupRef, type SystemGroup, type SystemGroupRef } from './system-group-ref';
+export { defineReactiveQueryRef, type ReactiveQueryRef } from './reactive-query-ref';
 export { directValue, type ResourceDirectValue } from './resource-manager';
 export default ECSpresso;
