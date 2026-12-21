@@ -4,7 +4,7 @@
 	"main": "dist/index.js",
 	"module": "dist/index.js",
 	"types": "dist/index.d.ts",
-	"homepage": "https://DeeGeeGames.github.io/ecspresso/",
+	"homepage": "https://ecspresso.deegeegames.com/",
 	"description": "A minimal Entity-Component-System library for typescript and javascript.",
 	"sideEffects": false,
 	"exports": {
@@ -230,7 +230,7 @@
 		"bench:ecs3D": "bun bench/ecs-physics3D.bench.ts",
 		"bench:narrowphase": "bun bench/narrowphase.bench.ts",
 		"bench:ecs": "bun bench/ecs-physics.bench.ts",
-		"docs": "bun run build && bun scripts/build-docs-showcase.ts && typedoc && bun scripts/build-examples.ts && bun scripts/build-changelog.ts && bun scripts/build-docs-index.ts",
+		"docs": "bun run build && bun scripts/build-docs-showcase.ts && typedoc && bun scripts/build-examples.ts && bun scripts/build-changelog.ts && bun scripts/build-docs-index.ts && bun scripts/docs-analytics.ts",
 		"docs:serve": "bun run docs && bun scripts/serve-docs.ts",
 		"docs:check:browser": "bun scripts/docs-showcase/check-browser.mjs",
 		"version": "bun scripts/prepare-release.ts && bun scripts/sync-plugin-version.ts && git add CHANGELOG.md .claude-plugin/plugin.json .codex-plugin/plugin.json plugins/ecspresso/.codex-plugin/plugin.json",

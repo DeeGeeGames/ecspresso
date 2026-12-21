@@ -14,6 +14,12 @@ Generated `docs/api`, `docs/examples`, `docs/showcase`, and `docs/brand` are
 ignored and excluded from source typechecking. TypeDoc uses the source-only
 `tsconfig.docs.json`.
 
+GitHub Pages serves https://ecspresso.deegeegames.com/ through the Pages custom
+domain setting and a CNAME pointing to `deegeegames.github.io`. The docs workflow
+passes the public Actions variable `GA_MEASUREMENT_ID` to `bun run docs`. Redeploy
+after changing it. Missing or invalid IDs omit GA4. Only top-level pages on the
+production HTTPS origin load analytics.
+
 ## Source ownership
 
 - `scripts/docs-showcase/index.html` and `site.css`: homepage and theme.
