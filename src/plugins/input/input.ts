@@ -205,7 +205,26 @@ export interface PlayerInput<A extends string = string> {
 	getActionMap(): Readonly<ActionMap<A>>;
 }
 
+export interface PointerContact {
+	readonly pointerId: number;
+	readonly pointerType: string;
+	readonly position: Readonly<Vector2D>;
+	readonly buttons: readonly number[];
+}
+
+export interface PointerTransition {
+	readonly type: 'down' | 'up' | 'cancel';
+	readonly pointerId: number;
+	readonly pointerType: string;
+	readonly position: Readonly<Vector2D>;
+	readonly button: number;
+}
+
 export interface InputControls {
+	/** Active contacts at the last poll. */
+	readonly contacts: ReadonlyMap<number, PointerContact>;
+	/** Event-time coordinates of each button change at the last poll. */
+	readonly pointerTransitions: readonly PointerTransition[];
 	/** Clear held input and edges immediately on a context change. Maps survive. */
 	reset(): void;
 }
@@ -311,6 +330,8 @@ export interface InputPluginOptions<A extends string = string, G extends string 
 	 * When omitted, pointer coords remain raw `clientX`/`clientY` (not canvas-relative).
 	 */
 	coordinateTransform?: (clientX: number, clientY: number) => { x: number; y: number };
+	/** Try pointer capture on the pressed element. Defaults to false. */
+	capturePointers?: boolean;
 	/**
 	 * Keys whose browser default behaviour should be suppressed (e.g. `['Tab', ' ', 'ArrowDown']`).
 	 * Ignored when `shouldPreventDefault` is provided.
@@ -406,6 +427,7 @@ interface ActionSlot {
 const DEFAULT_AXIS_THRESHOLD = 0.5;
 const DEFAULT_DEADZONE = 0.15;
 const PAD_COUNT = 4;
+const MAX_POINTER_TRANSITIONS = 256;
 
 function createRawKeyPointerState(): RawKeyPointerState {
 	return {
@@ -712,6 +734,11 @@ export function createInputPlugin<A extends string = string, G extends string = 
 
 			const raw = createRawKeyPointerState();
 			const frame = createFrameState();
+			const heldContacts = new Map<number, PointerContact>();
+			const contacts = new Map<number, PointerContact>();
+			const captures = new Map<number, Element>();
+			const pendingPointers: PointerTransition[] = [];
+			const pointerTransitions: PointerTransition[] = [];
 			const pads: PadRuntime[] = Array.from({ length: PAD_COUNT }, createPadRuntime);
 			const unifiedSlot = createActionSlot();
 			const playerSlots = new Map<string, ActionSlot>();
@@ -786,6 +813,14 @@ export function createInputPlugin<A extends string = string, G extends string = 
 			}
 
 			function reset() {
+				heldContacts.clear();
+				contacts.clear();
+				pendingPointers.length = 0;
+				pointerTransitions.length = 0;
+				for (const [id, element] of captures) {
+					if (element.hasPointerCapture(id)) element.releasePointerCapture(id);
+				}
+				captures.clear();
 				Object.assign(raw, createRawKeyPointerState());
 				Object.assign(frame, createFrameState());
 				position.x = position.y = delta.x = delta.y = 0;
@@ -799,7 +834,7 @@ export function createInputPlugin<A extends string = string, G extends string = 
 			}
 
 			const inputState: InputState<A> = {
-				[controlsKey]: { reset },
+				[controlsKey]: { reset, contacts, pointerTransitions },
 				keyboard,
 				pointer,
 				gamepads: gamepadStates,
@@ -855,31 +890,89 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				raw.keysReleased.push(key);
 			}
 
-			function onPointerDown(e: Event) {
-				const pe = e as PointerEvent;
-				checkPreventDefault(pe);
-				raw.pointerButtonsDown.add(pe.button);
-				raw.pointerButtonsPressed.push(pe.button);
-			}
-
-			function onPointerMove(e: Event) {
-				const pe = e as PointerEvent;
-				if (coordinateTransform) {
-					const { x, y } = coordinateTransform(pe.clientX, pe.clientY);
-					raw.pointerX = x;
-					raw.pointerY = y;
-				} else {
-					raw.pointerX = pe.clientX;
-					raw.pointerY = pe.clientY;
-				}
+			function updatePosition(event: PointerEvent) {
+				const { clientX: x, clientY: y } = event;
+				if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+				const point = coordinateTransform?.(x, y);
+				raw.pointerX = point?.x ?? x;
+				raw.pointerY = point?.y ?? y;
 				raw.pointerMoved = true;
 			}
 
-			function onPointerUp(e: Event) {
-				const pe = e as PointerEvent;
-				checkPreventDefault(pe);
-				raw.pointerButtonsDown.delete(pe.button);
-				raw.pointerButtonsReleased.push(pe.button);
+			function recordPointer(contact: PointerContact, button: number, type: PointerTransition['type']) {
+				const { pointerId, pointerType, position } = contact;
+				if (pendingPointers.length === MAX_POINTER_TRANSITIONS) pendingPointers.shift();
+				pendingPointers.push({ type, pointerId, pointerType, position, button });
+			}
+
+			function onPointerDown(event: PointerEvent) {
+				const { pointerId = 0, pointerType = '', button } = event;
+				if (!Number.isInteger(button) || button < 0) return;
+				checkPreventDefault(event);
+				const held = heldContacts.get(pointerId);
+				if (held?.buttons.includes(button)) return;
+				updatePosition(event);
+				const contact = {
+					pointerId, pointerType,
+					position: { x: raw.pointerX, y: raw.pointerY },
+					buttons: [...(held?.buttons ?? []), button],
+				};
+				heldContacts.set(pointerId, contact);
+				if (!raw.pointerButtonsDown.has(button)) {
+					raw.pointerButtonsDown.add(button);
+					raw.pointerButtonsPressed.push(button);
+				}
+				recordPointer(contact, button, 'down');
+
+				const element = event.target;
+				if (!options?.capturePointers || held || typeof Element === 'undefined' || !(element instanceof Element)) return;
+				if (typeof element.setPointerCapture !== 'function') return;
+				try {
+					element.setPointerCapture(pointerId);
+					captures.set(pointerId, element);
+				} catch {
+					// A synthetic or already-ended contact cannot be captured.
+				}
+			}
+
+			function onPointerMove(event: PointerEvent) {
+				const id = event.pointerId ?? 0;
+				const held = heldContacts.get(id);
+				updatePosition(event);
+				if (held) heldContacts.set(id, { ...held, position: { x: raw.pointerX, y: raw.pointerY } });
+			}
+
+			function endPointer(event: PointerEvent) {
+				const id = event.pointerId ?? 0;
+				const held = heldContacts.get(id);
+				if (!held) return;
+				const cancelled = event.type !== 'pointerup';
+				if (!cancelled) {
+					if (!held.buttons.includes(event.button)) return;
+					checkPreventDefault(event);
+				}
+				// Lost capture can report synthetic (0,0) coordinates.
+				const lost = event.type === 'lostpointercapture';
+				if (!lost) updatePosition(event);
+				const buttons = cancelled ? [] : held.buttons.filter(button => button !== event.button);
+				const contact = { ...held, buttons, position: lost ? held.position : { x: raw.pointerX, y: raw.pointerY } };
+				if (buttons.length) heldContacts.set(id, contact);
+				else {
+					heldContacts.delete(id);
+					captures.delete(id);
+				}
+				for (const button of held.buttons) {
+					if (!cancelled && button !== event.button) continue;
+					recordPointer(contact, button, cancelled ? 'cancel' : 'up');
+					if (buttonHeld(button)) continue;
+					raw.pointerButtonsDown.delete(button);
+					raw.pointerButtonsReleased.push(button);
+				}
+			}
+
+			function buttonHeld(button: number) {
+				for (const contact of heldContacts.values()) if (contact.buttons.includes(button)) return true;
+				return false;
 			}
 
 			function addListener<K extends keyof WindowEventMap>(
@@ -914,7 +1007,10 @@ export function createInputPlugin<A extends string = string, G extends string = 
 					addListener('keyup', onKeyUp);
 					addListener('pointerdown', onPointerDown);
 					addListener('pointermove', onPointerMove);
-					addListener('pointerup', onPointerUp);
+					for (const type of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) {
+						addListener(type, endPointer);
+						if (typeof window !== 'undefined' && target !== window) addListener(type, endPointer, window);
+					}
 				})
 				.setOnDetach(() => {
 					for (const cleanup of cleanupFns) cleanup();
@@ -926,6 +1022,11 @@ export function createInputPlugin<A extends string = string, G extends string = 
 					// both DOM-driven (keyboard/pointer) and polled (gamepad) sources consistently.
 					pollGamepadsInto(pads, pollFn, deadzone);
 					updateFrameStateFromRaw(frame, raw);
+					contacts.clear();
+					for (const [id, contact] of heldContacts) contacts.set(id, contact);
+					pointerTransitions.length = 0;
+					pointerTransitions.push(...pendingPointers);
+					pendingPointers.length = 0;
 
 					position.x = frame.pointerX;
 					position.y = frame.pointerY;
