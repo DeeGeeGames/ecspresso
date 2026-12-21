@@ -6,7 +6,7 @@
  */
 
 import { definePlugin } from 'ecspresso';
-import type { SystemPhase } from 'ecspresso';
+import type { DiagnosticsFrame, SystemPhase } from 'ecspresso';
 
 // ==================== Types ====================
 
@@ -86,6 +86,9 @@ function createRingBuffer(capacity: number) {
 	};
 }
 
+// Tie overlay cleanup to the specific resource, even on uninstall/reinstall.
+const overlays = new WeakMap<DiagnosticsData, Set<() => void>>();
+
 // ==================== Plugin Factory ====================
 
 export function createDiagnosticsPlugin<G extends string = 'diagnostics'>(
@@ -101,7 +104,7 @@ export function createDiagnosticsPlugin<G extends string = 'diagnostics'>(
 		.withResourceTypes<DiagnosticsResourceTypes>()
 		.withLabels<'diagnostics-collect'>()
 		.withGroups<G>()
-		.install((world) => {
+		.install((world, onCleanup) => {
 			const initialData: DiagnosticsData = {
 				fps: 0,
 				entityCount: 0,
@@ -113,6 +116,12 @@ export function createDiagnosticsPlugin<G extends string = 'diagnostics'>(
 			const ringBuffer = createRingBuffer(fpsSampleCount);
 
 			world.addResource('diagnostics', initialData);
+			const attached = new Set<() => void>();
+			overlays.set(initialData, attached);
+			onCleanup(() => {
+				for (const stop of attached) stop();
+				overlays.delete(initialData);
+			});
 
 			world
 				.addSystem('diagnostics-collect')
@@ -131,21 +140,11 @@ export function createDiagnosticsPlugin<G extends string = 'diagnostics'>(
 					const now = performance.now();
 					ringBuffer.push(now);
 
-					const resource = ecs.getResource('diagnostics');
-					const updated: DiagnosticsData = {
-						fps: ringBuffer.computeFps(),
-						entityCount: ecs.entityCount,
-						systemTimings: ecs.systemTimings,
-						phaseTimings: ecs.phaseTimings,
-						averageFrameTime: ringBuffer.computeAverageFrameTime(),
-					};
-
-					// Mutate fields on the existing resource object to avoid allocation
-					(resource as { -readonly [K in keyof DiagnosticsData]: DiagnosticsData[K] }).fps = updated.fps;
-					(resource as { -readonly [K in keyof DiagnosticsData]: DiagnosticsData[K] }).entityCount = updated.entityCount;
-					(resource as { -readonly [K in keyof DiagnosticsData]: DiagnosticsData[K] }).systemTimings = updated.systemTimings;
-					(resource as { -readonly [K in keyof DiagnosticsData]: DiagnosticsData[K] }).phaseTimings = updated.phaseTimings;
-					(resource as { -readonly [K in keyof DiagnosticsData]: DiagnosticsData[K] }).averageFrameTime = updated.averageFrameTime;
+					initialData.fps = ringBuffer.computeFps();
+					initialData.entityCount = ecs.entityCount;
+					initialData.systemTimings = ecs.systemTimings;
+					initialData.phaseTimings = ecs.phaseTimings;
+					initialData.averageFrameTime = ringBuffer.computeAverageFrameTime();
 				});
 		});
 }
@@ -170,7 +169,7 @@ const POSITION_STYLES: Record<NonNullable<DiagnosticsOverlayOptions['position']>
 export function createDiagnosticsOverlay<
 	R extends DiagnosticsResourceTypes,
 >(
-	ecs: { getResource<K extends keyof R>(key: K): R[K] },
+	ecs: { getResource<K extends keyof R>(key: K): R[K]; readonly diagnosticsFrame?: DiagnosticsFrame | null },
 	options?: DiagnosticsOverlayOptions,
 ): () => void {
 	const {
@@ -180,25 +179,44 @@ export function createDiagnosticsOverlay<
 		maxSystemsShown = 10,
 	} = options ?? {};
 
+	const d = ecs.getResource('diagnostics');
+	const attached = overlays.get(d);
 	const el = document.createElement('div');
 	el.style.cssText = `position:fixed;${POSITION_STYLES[position]};z-index:999999;background:rgba(0,0,0,0.8);color:#0f0;font:12px/1.4 monospace;padding:8px 12px;border-radius:4px;pointer-events:none;white-space:pre`;
 	document.body.appendChild(el);
 
 	const intervalId = setInterval(() => {
-		const d = ecs.getResource('diagnostics' as keyof R) as DiagnosticsData;
+		const frame = ecs.diagnosticsFrame;
 
 		const lines: string[] = [
 			`FPS: ${d.fps.toFixed(0)}`,
 			`Frame: ${d.averageFrameTime.toFixed(2)}ms`,
-			`Entities: ${d.entityCount}`,
+			`Entities: ${frame?.entityCount ?? d.entityCount}`,
 		];
 
-		const phases = d.phaseTimings;
+		if (frame === null) {
+			el.textContent = lines.join('\n');
+			return;
+		}
+		if (frame) {
+			lines.push(
+				`#${frame.tick}  screen=${frame.screen ?? '-'}  disabled=${frame.disabledGroups.join(',') || '-'}`,
+				`Steps: ${frame.fixedSteps}  left=${frame.remainingTime.toFixed(4)}s  dropped=${frame.discardedTime.toFixed(4)}s`,
+				`Queries: ${frame.queries}  rows=${frame.rows}  marks=${frame.changeMarks}`,
+				`Created: ${frame.created}  removed=${frame.removed}  events=${frame.publications}  handlers=${frame.handlers}`,
+			);
+		}
+		const phases = frame?.phaseTimings ?? d.phaseTimings;
 		lines.push(
 			`Phases: pre=${phases.preUpdate.toFixed(2)} fix=${phases.fixedUpdate.toFixed(2)} upd=${phases.update.toFixed(2)} post=${phases.postUpdate.toFixed(2)} ren=${phases.render.toFixed(2)}`,
 		);
 
-		if (showSystemTimings && d.systemTimings.size > 0) {
+		if (showSystemTimings && frame) {
+			const sorted = [...frame.systems].sort((a, b) => b.totalMs - a.totalMs);
+			for (const system of sorted.slice(0, maxSystemsShown)) {
+				lines.push(`  ${system.label} ×${system.calls}: ${system.totalMs.toFixed(3)}ms`);
+			}
+		} else if (showSystemTimings && d.systemTimings.size > 0) {
 			lines.push('--- Systems ---');
 			const sorted = [...d.systemTimings.entries()]
 				.sort((a, b) => b[1] - a[1])
@@ -211,8 +229,11 @@ export function createDiagnosticsOverlay<
 		el.textContent = lines.join('\n');
 	}, updateInterval);
 
-	return () => {
+	function stop(): void {
 		clearInterval(intervalId);
 		el.remove();
-	};
+		attached?.delete(stop);
+	}
+	attached?.add(stop);
+	return stop;
 }

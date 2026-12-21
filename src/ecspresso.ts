@@ -1,3 +1,4 @@
+import { beginFrame, frameCounts, recordSystem, type DiagnosticsFrame, type FrameWork } from './frame-diagnostics';
 import EntityManager from "./entity-manager";
 import EventBus from "./event-bus";
 import ResourceManager, { type ResourceFactoryWithDeps, type ResourceDirectValue } from "./resource-manager";
@@ -194,6 +195,8 @@ export default class ECSpresso<
 	private _pendingPluginScreens: Array<[string, ScreenDefinition<any, any>]> = [];
 	/** Whether diagnostics timing collection is enabled */
 	private _diagnosticsEnabled: boolean = false;
+	private _diagnosticsFrame: DiagnosticsFrame | null = null;
+	private _frameWork?: FrameWork;
 	/** Per-system timing in ms, populated when diagnostics enabled */
 	private _systemTimings: Map<string, number> = new Map();
 	/** Per-phase timing in ms, populated when diagnostics enabled */
@@ -449,8 +452,23 @@ export default class ECSpresso<
 		if (this._lifecycleState !== 'active') return;
 		this._finalizePendingBuilders();
 		if (this._lifecycleState !== 'active') return;
+		if (!this._diagnosticsEnabled) return this._update(deltaTime, false);
+
+		const frame = beginFrame(this._completedFixedSteps, this._entityManager.changeSeq, this._disabledGroups);
+		this._frameWork = frame;
+		this._entityManager[frameCounts] = frame.counts;
+		this._eventBus[frameCounts] = frame.counts;
+		try {
+			this._update(deltaTime, true);
+		} finally {
+			this._frameWork = undefined;
+			this._entityManager[frameCounts] = undefined;
+			this._eventBus[frameCounts] = undefined;
+		}
+	}
+
+	private _update(deltaTime: number, timing: boolean): void {
 		const currentScreen = this._getCurrentScreen();
-		const timing = this._diagnosticsEnabled;
 		// Pin processing order for this entire update, including repeated fixed steps.
 		// Runtime edits assemble the next schedule; removals are skipped immediately.
 		const phaseSystems = this._phaseSystems;
@@ -473,9 +491,10 @@ export default class ECSpresso<
 		if (this._lifecycleState !== 'active') return;
 		// Clamp accumulator if we hit the spiral-of-death cap
 		if (this._fixedAccumulator >= this._fixedDt) {
+			if (this._frameWork) this._frameWork.discardedTime = this._fixedAccumulator;
 			this._fixedAccumulator = 0;
 		}
-		if (timing) {
+		if (this._frameWork) {
 			this._phaseTimings.fixedUpdate = performance.now() - fixedT0;
 		}
 		// Compute interpolation alpha for render-phase smoothing
@@ -512,6 +531,22 @@ export default class ECSpresso<
 
 		// Increment tick counter (frame counter only)
 		this._currentTick++;
+		const frame = this._frameWork;
+		if (frame) {
+			this._diagnosticsFrame = {
+				tick: this._currentTick,
+				screen: currentScreen,
+				disabledGroups: frame.disabledGroups,
+				fixedSteps: this._completedFixedSteps - frame.steps,
+				remainingTime: this._fixedAccumulator,
+				discardedTime: frame.discardedTime,
+				entityCount: this.entityCount,
+				...frame.counts,
+				changeMarks: this._entityManager.changeSeq - frame.sequence,
+				phaseTimings: { ...this._phaseTimings },
+				systems: [...frame.systems.values()],
+			};
+		}
 	}
 
 	/**
@@ -644,13 +679,16 @@ export default class ECSpresso<
 					if (shouldRun) {
 						const previousHint = this._activeScopeHint;
 						this._activeScopeHint = system.inScreens?.length && currentScreen !== null ? currentScreen : null;
-						const t0 = this._diagnosticsEnabled ? performance.now() : 0;
+						const t0 = this._frameWork ? performance.now() : 0;
 						try {
 							system.process(ctx);
 						} finally {
 							this._activeScopeHint = previousHint;
-							if (this._diagnosticsEnabled) {
-								this._systemTimings.set(system.label, performance.now() - t0);
+							const work = this._frameWork;
+							if (work) {
+								const elapsed = performance.now() - t0;
+								this._systemTimings.set(system.label, elapsed);
+								recordSystem(work, system, elapsed);
 							}
 						}
 					}
@@ -725,7 +763,7 @@ export default class ECSpresso<
 		if (timing) {
 			const t0 = performance.now();
 			this._executePhase(systems, deltaTime, currentScreen);
-			this._phaseTimings[phase] = performance.now() - t0;
+			if (this._frameWork) this._phaseTimings[phase] = performance.now() - t0;
 		} else {
 			this._executePhase(systems, deltaTime, currentScreen);
 		}
@@ -1909,16 +1947,23 @@ export default class ECSpresso<
 	/**
 	 * Toggle diagnostics timing collection. When enabled, system and phase
 	 * timings are recorded each frame. When disabled, timing maps are cleared
-	 * and no overhead is incurred.
+	 * and the snapshot is reset. Enabling mid-update starts with the next frame.
 	 */
 	enableDiagnostics(enabled: boolean): void {
 		this._diagnosticsEnabled = enabled;
 		if (!enabled) {
+			this._diagnosticsFrame = null;
+			this._frameWork = undefined;
 			this._systemTimings.clear();
 			this._phaseTimings = {
 				preUpdate: 0, fixedUpdate: 0, update: 0, postUpdate: 0, render: 0,
 			};
 		}
+	}
+
+	/** Last successful measured update. Retained snapshots never change on later frames. */
+	get diagnosticsFrame(): DiagnosticsFrame | null {
+		return this._diagnosticsFrame;
 	}
 
 	get diagnosticsEnabled(): boolean {
@@ -2771,6 +2816,7 @@ export default class ECSpresso<
 		if (this._disposePromise) return this._disposePromise;
 
 		this._lifecycleState = 'disposing';
+		this.enableDiagnostics(false);
 		this._eventBus.close();
 		this._commandBuffer.close();
 		this._entityManager.close();

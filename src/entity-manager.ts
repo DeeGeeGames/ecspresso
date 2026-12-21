@@ -1,3 +1,4 @@
+import { frameCounts, type FrameWork } from './frame-diagnostics';
 import type { Entity, FilteredEntity, RemoveEntityOptions, HierarchyEntry, HierarchyIteratorOptions } from "./types";
 import HierarchyManager from "./hierarchy-manager";
 import QueryCache from "./query-cache";
@@ -71,6 +72,9 @@ class CallbackList<ComponentTypes> {
 
 export default
 class EntityManager<ComponentTypes> {
+	/** @internal Set only during a measured update. */
+	[frameCounts]?: FrameWork['counts'];
+
 	private nextId: number = 1;
 	private closed = false;
 
@@ -168,6 +172,7 @@ class EntityManager<ComponentTypes> {
 		const id = this.nextId++;
 		const entity: Entity<ComponentTypes> = { id, components: {} };
 		this.entities.set(id, entity);
+		if (this[frameCounts]) this[frameCounts].created++;
 		return entity;
 	}
 
@@ -405,6 +410,8 @@ class EntityManager<ComponentTypes> {
 		changedIdx?: ReadonlyArray<number>,
 	): Array<FilteredEntity<ComponentTypes, WithComponents extends never ? never : WithComponents, WithoutComponents extends never ? never : WithoutComponents>> {
 		output.length = 0;
+		const counts = this[frameCounts];
+		if (counts) counts.queries++;
 
 		const hasChangedFilter = changed !== undefined && changed.length > 0 && changeThreshold !== undefined;
 		let resolvedIdx = changedIdx;
@@ -427,40 +434,21 @@ class EntityManager<ComponentTypes> {
 		// Empty static shape: walk all entities. Cheaper than maintaining a
 		// cache that mirrors the entity set.
 		const hasParentHasFilter = parentHas !== undefined && parentHas.length > 0;
-		if (required.length === 0 && excluded.length === 0 && !hasParentHasFilter) {
-			if (!hasChangedFilter) {
-				for (const entity of this.entities.values()) {
-					output.push(entity as unknown as ResultEntry);
-				}
-				return output;
-			}
-			for (const entity of this.entities.values()) {
-				if (!hasChangedComponentFlat(this.changeSeqs[entity.id], resolvedIdx, changeThreshold ?? 0)) continue;
-				output.push(entity as unknown as ResultEntry);
-			}
-			return output;
-		}
-
-		const members = this._queryCache.getOrCreate(
-			required as ReadonlyArray<keyof ComponentTypes>,
-			excluded as ReadonlyArray<keyof ComponentTypes>,
-			(parentHas ?? []) as ReadonlyArray<keyof ComponentTypes>,
-		);
-
-		if (members.size === 0) return output;
+		const members = required.length === 0 && excluded.length === 0 && !hasParentHasFilter
+			? this.entities
+			: this._queryCache.getOrCreate(required, excluded, parentHas ?? []);
 
 		if (hasChangedFilter) {
 			for (const entity of members.values()) {
 				if (!hasChangedComponentFlat(this.changeSeqs[entity.id], resolvedIdx, changeThreshold ?? 0)) continue;
 				output.push(entity as unknown as ResultEntry);
 			}
-			return output;
+		} else {
+			for (const entity of members.values()) {
+				output.push(entity as unknown as ResultEntry);
+			}
 		}
-
-		for (const entity of members.values()) {
-			output.push(entity as unknown as ResultEntry);
-		}
-
+		if (counts) counts.rows += output.length;
 		return output;
 	}
 
@@ -529,7 +517,9 @@ class EntityManager<ComponentTypes> {
 		this.changeSeqs[entity.id] = undefined;
 
 		// Remove the entity itself
-		return this.entities.delete(entity.id);
+		const removed = this.entities.delete(entity.id);
+		if (removed && this[frameCounts]) this[frameCounts].removed++;
+		return removed;
 	}
 
 	getEntity(entityId: number): Entity<ComponentTypes> | undefined {

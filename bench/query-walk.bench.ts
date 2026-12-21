@@ -13,7 +13,7 @@
  *
  * Usage:
  *   bun bench/query-walk.bench.ts
- *   bun bench/query-walk.bench.ts --count=10000 --frames=600
+ *   bun bench/query-walk.bench.ts --count=10000 --frames=600 --diagnostics=off
  *   bun bench/query-walk.bench.ts --count=20000 --frames=300 --runs=5
  */
 
@@ -25,14 +25,16 @@ interface Args {
 	count: number;
 	frames: number;
 	runs: number;
+	diagnostics: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
-	const parsed: Args = { count: 10000, frames: 600, runs: 3 };
+	const parsed: Args = { count: 10000, frames: 600, runs: 3, diagnostics: true };
 	for (const arg of argv.slice(2)) {
 		const [key, value] = arg.replace(/^--/, '').split('=');
 		if (!key || value === undefined) continue;
-		if (key === 'count') parsed.count = Number(value);
+		if (key === 'diagnostics') parsed.diagnostics = value !== 'off';
+		else if (key === 'count') parsed.count = Number(value);
 		else if (key === 'frames') parsed.frames = Number(value);
 		else if (key === 'runs') parsed.runs = Number(value);
 	}
@@ -63,7 +65,7 @@ function mulberry32(seed: number): () => number {
 
 async function buildWorld(args: Args) {
 	const ecs = ECSpresso.create<WorldConfigFrom<Components>>()
-		.withPlugin(createDiagnosticsPlugin())
+		.withPlugin(createDiagnosticsPlugin({ enableTimingOnInit: args.diagnostics }))
 		// Isolate query walks from the cost of publishing writes.
 		.disableChangeTracking()
 		.build();
@@ -149,16 +151,19 @@ async function buildWorld(args: Args) {
 	return ecs;
 }
 
-async function runOnce(args: Args): Promise<{ totalMs: number; perFrame: number; systems: Array<[string, number]> }> {
+async function runOnce(args: Args): Promise<{ totalMs: number; perFrame: number; heapKiB: number; systems: Array<[string, number]> }> {
 	const ecs = await buildWorld(args);
 	// Warmup: 10 frames so the JIT settles and caches (if present) fully populate.
 	for (let i = 0; i < 10; i++) ecs.update(1 / 60);
 
 	Bun.gc(true);
+	const heapStart = process.memoryUsage().heapUsed;
 	const t0 = Bun.nanoseconds();
 	for (let i = 0; i < args.frames; i++) ecs.update(1 / 60);
 	const t1 = Bun.nanoseconds();
 
+	// Live heap delta before a forced GC, not total bytes allocated.
+	const heapKiB = (process.memoryUsage().heapUsed - heapStart) / 1024;
 	const totalMs = (t1 - t0) / 1e6;
 	const perFrame = totalMs / args.frames;
 
@@ -167,24 +172,25 @@ async function runOnce(args: Args): Promise<{ totalMs: number; perFrame: number;
 		.sort(([, a], [, b]) => b - a)
 		.slice(0, 10);
 
-	return { totalMs, perFrame, systems };
+	await ecs.dispose();
+	return { totalMs, perFrame, heapKiB, systems };
 }
 
 async function main(): Promise<void> {
 	const args = parseArgs(process.argv);
 	console.log(`== query-walk bench ==`);
-	console.log(`  count=${args.count}  frames=${args.frames}  runs=${args.runs}`);
+	console.log(`  count=${args.count}  frames=${args.frames}  runs=${args.runs}  diagnostics=${args.diagnostics}`);
 
 	const totals: number[] = [];
 	const perFrames: number[] = [];
 	let lastSystems: Array<[string, number]> = [];
 
 	for (let r = 0; r < args.runs; r++) {
-		const { totalMs, perFrame, systems } = await runOnce(args);
+		const { totalMs, perFrame, heapKiB, systems } = await runOnce(args);
 		totals.push(totalMs);
 		perFrames.push(perFrame);
 		lastSystems = systems;
-		console.log(`  run ${r + 1}: total ${totalMs.toFixed(1)} ms   avg ${perFrame.toFixed(3)} ms/frame`);
+		console.log(`  run ${r + 1}: total ${totalMs.toFixed(1)} ms   avg ${perFrame.toFixed(3)} ms/frame   heap delta ${heapKiB.toFixed(0)} KiB`);
 	}
 
 	function median(xs: number[]): number {
