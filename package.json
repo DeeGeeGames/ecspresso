@@ -1,6 +1,6 @@
 {
 	"name": "ecspresso",
-	"version": "0.28.0",
+	"version": "0.28.1",
 	"main": "dist/index.js",
 	"module": "dist/index.js",
 	"types": "dist/index.d.ts",
@@ -171,7 +171,9 @@
 		"web games",
 		"ecs"
 	],
-	"workspaces": ["scripts"],
+	"workspaces": [
+		"scripts"
+	],
 	"devDependencies": {
 		"@types/bun": "latest",
 		"@types/howler": "^2.2.13",
