@@ -444,6 +444,31 @@ const MAX_POINTER_TRANSITIONS = 256;
 // PointerEvent.buttons puts secondary before auxiliary, unlike PointerEvent.button.
 const BUTTON_MASKS = [1, 4, 2, 8, 16, 32];
 
+// Pointer capture belongs to the DOM element, even when several worlds
+// observe the same press. Resetting one must leave other users in control.
+const captureUsers = new WeakMap<Element, Map<number, number>>();
+
+function retainCapture(element: Element, id: number) {
+	const users = captureUsers.get(element) ?? new Map<number, number>();
+	element.setPointerCapture(id);
+	users.set(id, (users.get(id) ?? 0) + 1);
+	captureUsers.set(element, users);
+}
+
+function dropCapture(element: Element, id: number, reset: boolean) {
+	const users = captureUsers.get(element);
+	const count = users?.get(id);
+	if (!users || !count) return;
+	if (count > 1) {
+		users.set(id, count - 1);
+		return;
+	}
+	users.delete(id);
+	if (users.size === 0) captureUsers.delete(element);
+	// The browser already releases capture for a terminal pointer event.
+	if (reset && element.hasPointerCapture(id)) element.releasePointerCapture(id);
+}
+
 function createRawKeyPointerState(): RawKeyPointerState {
 	return {
 		keysDown: new Set(),
@@ -889,7 +914,7 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				pendingPointers.length = 0;
 				pointerTransitions.length = 0;
 				for (const [id, element] of captures) {
-					if (element.hasPointerCapture(id)) element.releasePointerCapture(id);
+					dropCapture(element, id, true);
 				}
 				captures.clear();
 				Object.assign(raw, createRawKeyPointerState());
@@ -1019,7 +1044,7 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				if (!options?.capturePointers || held || typeof Element === 'undefined' || !(element instanceof Element)) return;
 				if (typeof element.setPointerCapture !== 'function') return;
 				try {
-					element.setPointerCapture(pointerId);
+					retainCapture(element, pointerId);
 					captures.set(pointerId, element);
 				} catch {
 					// A synthetic or already-ended contact cannot be captured.
@@ -1073,6 +1098,8 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				if (buttons.length) heldContacts.set(id, contact);
 				else {
 					heldContacts.delete(id);
+					const element = captures.get(id);
+					if (element) dropCapture(element, id, false);
 					captures.delete(id);
 				}
 				for (const button of held.buttons) {
