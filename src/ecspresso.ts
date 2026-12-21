@@ -482,7 +482,7 @@ export default class ECSpresso<
 		this._fixedAccumulator += deltaTime;
 		let steps = 0;
 		while (this._lifecycleState === 'active' && this._fixedAccumulator >= this._fixedDt && steps < this._maxFixedSteps) {
-			this._executePhase(phaseSystems.fixedUpdate, this._fixedDt, currentScreen);
+			this._executePhase('fixedUpdate', phaseSystems.fixedUpdate, this._fixedDt, currentScreen);
 			this._commandBuffer.playback(this);
 			this._fixedAccumulator -= this._fixedDt;
 			steps++;
@@ -554,6 +554,7 @@ export default class ECSpresso<
 	 * @private
 	 */
 	private _executePhase(
+		phase: SystemPhase,
 		systems: ReadonlyArray<System<Cfg, any, any>>,
 		deltaTime: number,
 		currentScreen: (keyof Cfg['screens'] & string) | null
@@ -688,7 +689,7 @@ export default class ECSpresso<
 							if (work) {
 								const elapsed = performance.now() - t0;
 								this._systemTimings.set(system.label, elapsed);
-								recordSystem(work, system, elapsed);
+								recordSystem(work, phase, system, elapsed);
 							}
 						}
 					}
@@ -762,10 +763,10 @@ export default class ECSpresso<
 	): void {
 		if (timing) {
 			const t0 = performance.now();
-			this._executePhase(systems, deltaTime, currentScreen);
+			this._executePhase(phase, systems, deltaTime, currentScreen);
 			if (this._frameWork) this._phaseTimings[phase] = performance.now() - t0;
 		} else {
-			this._executePhase(systems, deltaTime, currentScreen);
+			this._executePhase(phase, systems, deltaTime, currentScreen);
 		}
 		this._commandBuffer.playback(this);
 	}

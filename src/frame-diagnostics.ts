@@ -48,7 +48,8 @@ export const frameCounts = Symbol('diagnostics');
 
 export function recordSystem(
 	work: FrameWork,
-	system: { label: string; phase?: SystemPhase; groups?: readonly string[] },
+	phase: SystemPhase,
+	system: { label: string; groups?: readonly string[] },
 	elapsed: number,
 ): void {
 	const sample = work.systems.get(system.label);
@@ -58,7 +59,7 @@ export function recordSystem(
 		return;
 	}
 	work.systems.set(system.label, {
-		label: system.label, phase: system.phase ?? 'update',
+		label: system.label, phase,
 		groups: [...system.groups ?? []], calls: 1, totalMs: elapsed,
 	});
 }

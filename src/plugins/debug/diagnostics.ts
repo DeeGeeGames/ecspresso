@@ -86,8 +86,9 @@ function createRingBuffer(capacity: number) {
 	};
 }
 
-// Tie overlay cleanup to the specific resource, even on uninstall/reinstall.
-const overlays = new WeakMap<DiagnosticsData, Set<() => void>>();
+// The world and its plugin registration view share this per-world map.
+// Its identity survives reset and replacement of the diagnostics resource.
+const overlays = new WeakMap<ReadonlyMap<string, number>, Set<() => void>>();
 
 // ==================== Plugin Factory ====================
 
@@ -117,10 +118,10 @@ export function createDiagnosticsPlugin<G extends string = 'diagnostics'>(
 
 			world.addResource('diagnostics', initialData);
 			const attached = new Set<() => void>();
-			overlays.set(initialData, attached);
+			overlays.set(world.systemTimings, attached);
 			onCleanup(() => {
 				for (const stop of attached) stop();
-				overlays.delete(initialData);
+				overlays.delete(world.systemTimings);
 			});
 
 			world
@@ -140,11 +141,12 @@ export function createDiagnosticsPlugin<G extends string = 'diagnostics'>(
 					const now = performance.now();
 					ringBuffer.push(now);
 
-					initialData.fps = ringBuffer.computeFps();
-					initialData.entityCount = ecs.entityCount;
-					initialData.systemTimings = ecs.systemTimings;
-					initialData.phaseTimings = ecs.phaseTimings;
-					initialData.averageFrameTime = ringBuffer.computeAverageFrameTime();
+					const resource = ecs.getResource('diagnostics');
+					resource.fps = ringBuffer.computeFps();
+					resource.entityCount = ecs.entityCount;
+					resource.systemTimings = ecs.systemTimings;
+					resource.phaseTimings = ecs.phaseTimings;
+					resource.averageFrameTime = ringBuffer.computeAverageFrameTime();
 				});
 		});
 }
@@ -169,7 +171,11 @@ const POSITION_STYLES: Record<NonNullable<DiagnosticsOverlayOptions['position']>
 export function createDiagnosticsOverlay<
 	R extends DiagnosticsResourceTypes,
 >(
-	ecs: { getResource<K extends keyof R>(key: K): R[K]; readonly diagnosticsFrame?: DiagnosticsFrame | null },
+	ecs: {
+		getResource<K extends keyof R>(key: K): R[K];
+		readonly diagnosticsFrame?: DiagnosticsFrame | null;
+		readonly systemTimings?: ReadonlyMap<string, number>;
+	},
 	options?: DiagnosticsOverlayOptions,
 ): () => void {
 	const {
@@ -179,13 +185,13 @@ export function createDiagnosticsOverlay<
 		maxSystemsShown = 10,
 	} = options ?? {};
 
-	const d = ecs.getResource('diagnostics');
-	const attached = overlays.get(d);
+	const attached = ecs.systemTimings && overlays.get(ecs.systemTimings);
 	const el = document.createElement('div');
 	el.style.cssText = `position:fixed;${POSITION_STYLES[position]};z-index:999999;background:rgba(0,0,0,0.8);color:#0f0;font:12px/1.4 monospace;padding:8px 12px;border-radius:4px;pointer-events:none;white-space:pre`;
 	document.body.appendChild(el);
 
 	const intervalId = setInterval(() => {
+		const d = ecs.getResource('diagnostics');
 		const frame = ecs.diagnosticsFrame;
 
 		const lines: string[] = [

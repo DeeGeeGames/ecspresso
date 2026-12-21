@@ -354,3 +354,22 @@ test('failed frames do not publish or leak counts across reset or worlds', async
 	expect(b.diagnosticsFrame).toBeNull();
 	await Promise.all([a.dispose(), b.dispose()]);
 });
+
+test('collection follows resource replacement and reports the phase that actually ran', async () => {
+	const world = ECSpresso.create().withPlugin(createDiagnosticsPlugin()).withFixedTimestep(1 / 8).build();
+	world.addSystem('reschedule').inPhase('preUpdate').setProcess(({ ecs }) => {
+		ecs.updateSystemPhase('move', 'render');
+	});
+	world.addSystem('move').inPhase('fixedUpdate').setProcess(() => {});
+	await world.initialize();
+	const original = world.getResource('diagnostics');
+	world.updateResource('diagnostics', data => ({ ...data }));
+	world.spawn({});
+	world.update(3 / 8);
+	expect(world.getResource('diagnostics').entityCount).toBe(1);
+	expect(original.entityCount).toBe(0);
+	expect(world.diagnosticsFrame?.systems.find(s => s.label === 'move')).toMatchObject({ phase: 'fixedUpdate', calls: 3 });
+	world.update(0);
+	expect(world.diagnosticsFrame?.systems.find(s => s.label === 'move')).toMatchObject({ phase: 'render', calls: 1 });
+	await world.dispose();
+});
