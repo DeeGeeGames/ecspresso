@@ -4,6 +4,24 @@ All notable changes to ECSpresso are documented here. Format loosely follows [Ke
 
 ## Unreleased
 
+### Added
+
+- The input plugin supports physical key codes, independent pointer contacts,
+  context reset and per-player virtual buttons and analog sources. Opt in
+  with `fixed: true` to read ordered transitions once per eligible fixed step.
+- The 2D collision plugin exports bounded ray and shape casts, static overlaps,
+  oriented beam tests and reusable world-space collider snapshots.
+- Linear and homing projectiles support optional range, lifetime, swept hits
+  and contact policies for first-hit and piercing shots. Existing shots keep
+  their endpoint collision behavior.
+- Opt-in `world.diagnosticsFrame` snapshots and the browser overlay report
+  fixed steps, time dropped at the catch-up limit, system calls and totals,
+  query work, structural changes, change marks and event delivery.
+- The conveyor and replay examples compare direct and scheduled simulation
+  after every step. Browser examples cover touch and controller handoff,
+  Three.js asset ownership, interpolation and custom render passes.
+  The consumer skill includes guidance for adopting each feature.
+
 ### Changed
 
 - The 2D browser benchmark matches the scene, resolution and timing across ECSpresso, Phaser and Bevy.
@@ -12,6 +30,13 @@ All notable changes to ECSpresso are documented here. Format loosely follows [Ke
 
 ### Fixed
 
+- The 2D spatial index rebuilds after default integration at priority 950
+  and after world propagation at 400. Empty rebuilds clear stale entries.
+  Collision and physics handle stale or incompatible grids and preserve
+  contact order when resolution moves bodies between cells. Explicit
+  priority and ordering options still apply.
+- Three.js objects replaced on a stationary entity attach and synchronize
+  on the first draw. Visibility edits also refresh without requiring motion.
 - Physics benchmarks now bounce bodies at the walls and run one fixed step of `--dt` seconds per update.
 
 ## 0.26.1
