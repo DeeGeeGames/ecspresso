@@ -74,6 +74,29 @@ describe('projectile contact policy', () => {
 		}
 	});
 
+	test('synchronous removals invalidate later contacts without splitting hit and damage', () => {
+		const batch = setup();
+		const a = batch.target(4);
+		const b = batch.target(8);
+		const first = batch.shoot({ swept: true });
+		const second = batch.shoot({ swept: true });
+		batch.world.eventBus.subscribe('damage', ({ entityId }) => { batch.world.removeEntity(entityId); });
+		batch.world.update(dt);
+		expect(batch.hits).toEqual([a.id, b.id]);
+		expect(batch.damage).toEqual(batch.hits);
+		expect(first.components.localTransform.x).toBeCloseTo(3);
+		expect(second.components.localTransform.x).toBeCloseTo(7);
+
+		const pierce = setup({ onContact: () => 'continue' });
+		const enemy = pierce.target(4);
+		pierce.target(8);
+		pierce.shoot({ swept: true });
+		pierce.world.eventBus.subscribe('projectileHit', ({ projectileId }) => { pierce.world.removeEntity(projectileId); });
+		pierce.world.update(dt);
+		expect(pierce.hits).toEqual([enemy.id]);
+		expect(pierce.damage).toEqual(pierce.hits);
+	});
+
 	test('endpoint first chooses one hit and piercing never double-reports a native endpoint', () => {
 		const first = setup();
 		const a = first.target(10);

@@ -261,6 +261,10 @@ export function createProjectilePlugin<G extends string = 'combat', L extends st
 				}
 			}
 
+			function liveTarget(hit: ColliderHit<L>): boolean {
+				return world.getEntity(hit.entityId) !== undefined;
+			}
+
 			// Query contacts during movement, before this phase's command flush.
 			// Sample target poses once per batch and never mutate the solver.
 			function advance(
@@ -279,7 +283,8 @@ export function createProjectilePlugin<G extends string = 'combat', L extends st
 				const x = position.x;
 				const y = position.y;
 				const to = { x: x + dx * scale, y: y + dy * scale };
-				const contacts = eligibleContacts(query, components, id, shot, position, to);
+				const candidates = eligibleContacts(query, components, id, shot, position, to);
+				const contacts = options?.onContact ? candidates.filter(liveTarget) : candidates;
 				const first = shot.hitPolicy ? shot.hitPolicy === 'first' : shot.swept;
 				if (homing && length > distance) position.rotation = Math.atan2(dy, dx);
 				position.x = to.x;
@@ -287,8 +292,14 @@ export function createProjectilePlugin<G extends string = 'combat', L extends st
 				let remove = false;
 				let fraction = 1;
 				for (const hit of contacts) {
+					// Synchronous subscribers may have removed an entity since
+					// sampling. Queued removals stay visible until playback.
+					if (!liveTarget(hit)) continue;
 					const action = options?.onContact?.({ projectileId: id, hit, contacts });
-					if (action === 'ignore') continue;
+					if (options?.onContact) {
+						if (world.getComponent(id, 'projectile') !== shot) return;
+						if (action === 'ignore' || !liveTarget(hit)) continue;
+					}
 					const stop = action === 'remove' || (action === undefined && first);
 					if (stop && shot.swept) {
 						fraction = hit.fraction;
@@ -296,6 +307,7 @@ export function createProjectilePlugin<G extends string = 'combat', L extends st
 						position.y = y + (to.y - y) * fraction;
 					}
 					publishHit(id, hit.entityId, shot);
+					if (world.getComponent(id, 'projectile') !== shot) return;
 					if (action !== 'continue') remove = true;
 					if (stop) break;
 				}

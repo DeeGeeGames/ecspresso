@@ -124,7 +124,9 @@ const shot = world.spawn({
   `'continue'` to publish and pierce, `'remove'` to publish and stop, or
   `undefined` to use the policy. A collider appears once per movement step.
   A piercing shot still touching it on the next step can hit again. Keep a
-  per-shot set in the game if repeats should be ignored.
+  per-shot set in the game if repeats should be ignored. Synchronous entity
+  removal stops later contacts with that entity. A started hit still completes
+  its damage event. Queued removals take effect at normal command playback.
 
 The default movement phase is `update`. Set `phase: 'fixedUpdate'` to consume
 time and process hits per fixed step, including catch-up steps. Frames without
