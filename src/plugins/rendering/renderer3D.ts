@@ -644,43 +644,30 @@ export function createRenderer3DPlugin<G extends string = 'renderer3d'>(
 						if (obj.parent !== scene) scene.add(obj);
 					}
 
-					// A replacement keeps query membership, so onEnter alone misses it.
-					// Existing entities still need the initial matches from each query.
-					for (const key of ['mesh', 'group', 'object3d'] as const) {
+					for (const [key, query] of [
+						['mesh', 'renderer3d-meshes'],
+						['group', 'renderer3d-groups'],
+						['object3d', 'renderer3d-objects'],
+					] as const) {
+						// A replacement keeps membership and does not trigger onEnter.
 						ecs.onComponentAdded(key, ({ entity, value }) => addToScene(entity.id, value));
+						ecs.addReactiveQuery(query, {
+							with: [key],
+							onEnter: ({ entity }) => {
+								const object = entity.components[key];
+								if (entityToThreeObject.get(entity.id) === object) return;
+								// Initial matches can predate async scene setup. A late
+								// install may already have consumed their spawn marks.
+								addToScene(entity.id, object);
+								ecs.markChanged(entity.id, key);
+							},
+							onExit: ({ entityId }) => {
+								entityToThreeObject.delete(entityId);
+							},
+						});
 					}
 
-					ecs.addReactiveQuery('renderer3d-meshes', {
-						with: ['mesh'],
-						onEnter: ({ entity }) => {
-							addToScene(entity.id, entity.components.mesh);
-						},
-						onExit: ({ entityId }) => {
-							entityToThreeObject.delete(entityId);
-						},
-					});
-
-					ecs.addReactiveQuery('renderer3d-groups', {
-						with: ['group'],
-						onEnter: ({ entity }) => {
-							addToScene(entity.id, entity.components.group);
-						},
-						onExit: ({ entityId }) => {
-							entityToThreeObject.delete(entityId);
-						},
-					});
-
-					ecs.addReactiveQuery('renderer3d-objects', {
-						with: ['object3d'],
-						onEnter: ({ entity }) => {
-							addToScene(entity.id, entity.components.object3d);
-						},
-						onExit: ({ entityId }) => {
-							entityToThreeObject.delete(entityId);
-						},
-					});
-
-						// Resize handler
+					// Resize handler
 					const resizeHandler = () => {
 						const w = threeRenderer.domElement.parentElement?.clientWidth ?? window.innerWidth;
 						const h = threeRenderer.domElement.parentElement?.clientHeight ?? window.innerHeight;

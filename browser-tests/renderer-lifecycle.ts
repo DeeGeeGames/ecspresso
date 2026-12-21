@@ -155,14 +155,19 @@ async function threeFrameDispatch(managed: boolean): Promise<void> {
 	}
 }
 
-async function stationaryReplacement(): Promise<void> {
+async function stationaryReplacement(managed: boolean): Promise<void> {
 	const draws: string[] = [];
-	const world = ECSpresso.create().withPlugin(createRenderer3DPlugin({
-		width: 64, height: 64, startLoop: false,
+	const renderer = managed ? undefined : new WebGLRenderer();
+	const plugin = createRenderer3DPlugin({
+		...(renderer
+			? { renderer, scene: new Scene(), camera: new PerspectiveCamera() }
+			: { width: 64, height: 64 }),
+		startLoop: false,
 		renderFrame({ scene }) {
 			draws.push(scene.children.map(obj => `${obj.name}@${obj.matrixWorld.elements[12]}`).join(','));
 		},
-	})).build();
+	});
+	const world = ECSpresso.create().withPlugin(plugin).build();
 	try {
 		await world.initialize();
 		const original = new Group();
@@ -181,8 +186,24 @@ async function stationaryReplacement(): Promise<void> {
 
 		assert(draws.join('|') === 'original@5|replacement@5|restored@5',
 			`Stale stationary group on first draw: ${draws.join('|')}`);
+
+		world.removeEntity(entity.id);
+		await world.uninstallPlugin(plugin.id);
+		world.installPlugin(plugin);
+		if (managed) await world.initializeResources();
+		draws.length = 0;
+		const fresh = new Group();
+		fresh.name = 'fresh';
+		world.spawn(createGroupComponents(fresh, { x: 5 }));
+		world.update(0); // Runs before the late scene initializer resumes.
+		await new Promise(resolve => requestFrame(resolve));
+		world.update(0);
+		world.update(0);
+		assert(draws.length >= 2 && draws.every(draw => draw === 'fresh@5'),
+			'Stale stationary group after renderer reinstall: ' + draws.join('|'));
 	} finally {
 		await world.dispose();
+		renderer?.dispose();
 	}
 }
 
@@ -434,7 +455,8 @@ try {
 	await threeOwnership(false);
 	await threeFrameDispatch(true);
 	await threeFrameDispatch(false);
-	await stationaryReplacement();
+	await stationaryReplacement(true);
+	await stationaryReplacement(false);
 	await ownedViews();
 	failedViewSetup();
 	await interpolatedFrames();
