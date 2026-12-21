@@ -1,6 +1,7 @@
-import ECSpresso from '../src/index';
+import ECSpresso, { PluginInstallationError } from '../src/index';
+import { createParts, viewOwnership } from '../examples/renderer-3d/ownership';
 import { Application, CanvasSource, Sprite, Texture } from 'pixi.js';
-import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
 import { createRenderer2DPlugin, createSpriteComponents } from '../src/plugins/rendering/renderer2D';
 import {
 	createRenderer3DPlugin,
@@ -184,6 +185,116 @@ async function stationaryReplacement(): Promise<void> {
 	}
 }
 
+async function ownedViews(): Promise<void> {
+	const renderer = new WebGLRenderer();
+	const scene = new Scene();
+	const camera = new PerspectiveCamera(60, 2);
+	camera.position.z = 15;
+	const draw = renderer.render.bind(renderer);
+	let calls = 0;
+	renderer.render = function render(scene, camera) { calls++; draw(scene, camera); };
+
+	try {
+		for (let run = 0; run < 2; run++) {
+			const world = ECSpresso.create()
+				.withPlugin(createRenderer3DPlugin({ renderer, scene, camera, startLoop: false }))
+				.withPlugin(viewOwnership)
+				.build();
+			const disposed: string[] = [];
+			try {
+				await world.initialize();
+				await world.uninstallPlugin(viewOwnership.id);
+				const broken: typeof viewOwnership = {
+					...viewOwnership,
+					install(ecs, cleanup) {
+						viewOwnership.install(ecs, cleanup);
+						throw new Error('Interrupted after registration');
+					},
+				};
+				try {
+					world.installPlugin(broken);
+					throw new Error('Expected installation failure');
+				} catch (error) {
+					if (!(error instanceof PluginInstallationError)) throw error;
+					await error.rollback;
+				}
+				world.installPlugin(viewOwnership);
+
+				const groupA = new Group();
+				const groupB = new Group();
+				const a = world.spawn(createGroupComponents(groupA, { x: 5 }));
+				const b = world.spawn(createGroupComponents(groupB, { x: -5 }));
+				const bindA = (value: DisposableStack) => world.addComponent(a.id, 'viewAssets', value);
+				let bDraws = 0;
+				{
+					using parts = createParts('cube');
+					const first = parts.mount(groupA, 0x47dcca, bindA);
+					const second = parts.mount(groupB, 0xffae52, value => world.addComponent(b.id, 'viewAssets', value));
+					assert(first.material !== second.material && first.geometry === second.geometry
+						&& first.material.map === second.material.map, 'Wrong shared view assets');
+					first.material.addEventListener('dispose', () => disposed.push('A'));
+					second.material.addEventListener('dispose', () => disposed.push('B'));
+					second.geometry.addEventListener('dispose', () => disposed.push('box'));
+					second.material.map?.addEventListener('dispose', () => disposed.push('texture'));
+					second.onBeforeRender = () => { bDraws++; };
+				}
+				world.update(0);
+				let gemX = 0;
+				{
+					using parts = createParts('gem');
+					const gem = parts.mount(groupA, 0xd946ef, bindA);
+					gem.material.addEventListener('dispose', () => disposed.push('gem'));
+					gem.geometry.addEventListener('dispose', () => disposed.push('octahedron'));
+					gem.material.map?.addEventListener('dispose', () => disposed.push('new texture'));
+					gem.onBeforeRender = () => { gemX = gem.matrixWorld.elements[12]; };
+				}
+				world.update(0);
+				assert(gemX === 5 && groupA.children.length === 1 && bDraws === 2, 'Stale or missing view after replacement');
+				assert(disposed.join() === 'A', 'Replacement released shared assets too early');
+				world.removeEntity(b.id);
+				assert(disposed.join() === 'A,B,texture,box', 'Last shared user failed to release assets once');
+			} finally {
+				await world.dispose();
+			}
+			assert(disposed.join() === 'A,B,texture,box,gem,new texture,octahedron', 'Replacement assets leaked or released twice');
+			const before = calls;
+			renderer.render(scene, camera);
+			assert(calls === before + 1 && scene.children.length === 0, 'Caller could not reuse the supplied renderer and scene');
+		}
+	} finally {
+		renderer.dispose();
+	}
+}
+
+function failedViewSetup(): void {
+	const group = new Group();
+	const released: string[] = [];
+	let partial: DisposableStack | undefined;
+	const setupFailure = new Error('Setup failed');
+	const releaseFailure = new Error('Release failed');
+	try {
+		using parts = createParts('cube');
+		parts.mount(group, 0xffffff, assets => {
+			partial = assets;
+			const mesh = group.children[0];
+			if (!(mesh instanceof Mesh) || !(mesh.material instanceof MeshStandardMaterial)) {
+				throw new Error('Missing partial view');
+			}
+			mesh.material.addEventListener('dispose', () => released.push('material'));
+			mesh.material.map?.addEventListener('dispose', () => released.push('texture'));
+			mesh.geometry.addEventListener('dispose', () => released.push('geometry'));
+			assets.defer(() => { throw releaseFailure; });
+			throw setupFailure;
+		});
+		throw new Error('Expected setup failure');
+	} catch (error) {
+		if (!(error instanceof AggregateError) || error.errors[0] !== setupFailure || error.errors[1] !== releaseFailure) throw error;
+	}
+	partial?.dispose();
+	assert(group.children.length === 0 && released.join() === 'material,texture,geometry',
+		'Failed setup must release acquired assets once despite a throwing cleanup');
+}
+
 async function pixiInstallationIsolation(): Promise<void> {
 	const container = document.createElement('div');
 	document.body.appendChild(container);
@@ -246,10 +357,12 @@ try {
 	await threeFrameDispatch(true);
 	await threeFrameDispatch(false);
 	await stationaryReplacement();
+	await ownedViews();
+	failedViewSetup();
 	await pixiInstallationIsolation();
 	await threeInstallationIsolation();
 	document.body.dataset['status'] = 'passed';
-	document.body.textContent = 'PASS: Pixi/Three renderer ownership, Three frame dispatch, and installation isolation';
+	document.body.textContent = 'PASS: Pixi/Three ownership, view replacement and rollback, frame dispatch, and installation isolation';
 } catch (error) {
 	document.body.dataset['status'] = 'failed';
 	document.body.textContent = String(error);
