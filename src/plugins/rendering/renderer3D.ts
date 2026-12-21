@@ -578,17 +578,17 @@ export function createRenderer3DPlugin<G extends string = 'renderer3d'>(
 				.addQuery('meshes', {
 					with: ['mesh', 'worldTransform3D', 'visible3d'],
 					mutates: ['mesh'],
-					changed: ['worldTransform3D'],
+					changed: ['worldTransform3D', 'mesh', 'visible3d'],
 				})
 				.addQuery('groups', {
 					with: ['group', 'worldTransform3D', 'visible3d'],
 					mutates: ['group'],
-					changed: ['worldTransform3D'],
+					changed: ['worldTransform3D', 'group', 'visible3d'],
 				})
 				.addQuery('objects', {
 					with: ['object3d', 'worldTransform3D', 'visible3d'],
 					mutates: ['object3d'],
-					changed: ['worldTransform3D'],
+					changed: ['worldTransform3D', 'object3d', 'visible3d'],
 				})
 				.setProcess(({ queries }) => {
 					const pos = tmpPos;
@@ -636,13 +636,18 @@ export function createRenderer3DPlugin<G extends string = 'renderer3d'>(
 
 					// Helper to add a Three.js object to the scene.
 					// Disable Three.js's per-frame matrix bookkeeping for managed objects:
-					// the sync system writes obj.matrix and obj.matrixWorld manually only when
-					// worldTransform3D actually changes, skipping the work for static frames.
+					// sync recomposes the matrices on transform, visibility or object changes.
 					function addToScene(entityId: number, obj: Object3D): void {
 						obj.matrixAutoUpdate = false;
 						obj.matrixWorldAutoUpdate = false;
 						entityToThreeObject.set(entityId, obj);
-						scene.add(obj);
+						if (obj.parent !== scene) scene.add(obj);
+					}
+
+					// A replacement keeps query membership, so onEnter alone misses it.
+					// Existing entities still need the initial matches from each query.
+					for (const key of ['mesh', 'group', 'object3d'] as const) {
+						ecs.onComponentAdded(key, ({ entity, value }) => addToScene(entity.id, value));
 					}
 
 					ecs.addReactiveQuery('renderer3d-meshes', {

@@ -1,9 +1,10 @@
 import ECSpresso from '../src/index';
 import { Application, CanvasSource, Sprite, Texture } from 'pixi.js';
-import { BoxGeometry, Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
+import { BoxGeometry, Group, Mesh, MeshBasicMaterial, Object3D, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
 import { createRenderer2DPlugin, createSpriteComponents } from '../src/plugins/rendering/renderer2D';
 import {
 	createRenderer3DPlugin,
+	createGroupComponents,
 	createMeshComponents,
 	createObject3DComponents,
 	type Renderer3DFrameContext,
@@ -152,6 +153,37 @@ async function threeFrameDispatch(managed: boolean): Promise<void> {
 	}
 }
 
+async function stationaryReplacement(): Promise<void> {
+	const draws: string[] = [];
+	const world = ECSpresso.create().withPlugin(createRenderer3DPlugin({
+		width: 64, height: 64, startLoop: false,
+		renderFrame({ scene }) {
+			draws.push(scene.children.map(obj => `${obj.name}@${obj.matrixWorld.elements[12]}`).join(','));
+		},
+	})).build();
+	try {
+		await world.initialize();
+		const original = new Group();
+		original.name = 'original';
+		const entity = world.spawn(createGroupComponents(original, { x: 5 }));
+		world.update(0);
+		const replacement = new Group();
+		replacement.name = 'replacement';
+		world.addComponent(entity.id, 'group', replacement);
+		world.update(0);
+		world.removeComponent(entity.id, 'group');
+		const restored = new Group();
+		restored.name = 'restored';
+		world.addComponent(entity.id, 'group', restored);
+		world.update(0);
+
+		assert(draws.join('|') === 'original@5|replacement@5|restored@5',
+			`Stale stationary group on first draw: ${draws.join('|')}`);
+	} finally {
+		await world.dispose();
+	}
+}
+
 async function pixiInstallationIsolation(): Promise<void> {
 	const container = document.createElement('div');
 	document.body.appendChild(container);
@@ -213,6 +245,7 @@ try {
 	await threeOwnership(false);
 	await threeFrameDispatch(true);
 	await threeFrameDispatch(false);
+	await stationaryReplacement();
 	await pixiInstallationIsolation();
 	await threeInstallationIsolation();
 	document.body.dataset['status'] = 'passed';
