@@ -5,7 +5,7 @@
 	"author": {
 		"name": "David Granado"
 	},
-	"homepage": "https://DeeGeeGames.github.io/ecspresso/",
+	"homepage": "https://ecspresso.deegeegames.com/",
 	"repository": "https://github.com/DeeGeeGames/ecspresso",
 	"keywords": [
 		"ecs",
@@ -24,7 +24,7 @@
 			"Write",
 			"Review"
 		],
-		"websiteURL": "https://DeeGeeGames.github.io/ecspresso/",
+		"websiteURL": "https://ecspresso.deegeegames.com/",
 		"defaultPrompt": "Help me build an ECSpresso game feature."
 	}
 }
