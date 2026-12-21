@@ -15,6 +15,8 @@
 
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions, type Vector2D } from 'ecspresso';
 
+import { createVirtualInput, type VirtualInput } from './virtual-input';
+export type { InputSource, VirtualInput } from './virtual-input';
 import { createStepBuffer, type FixedInput } from './fixed-input';
 export type { FixedInput, InputTransition } from './fixed-input';
 
@@ -226,6 +228,8 @@ export interface PointerTransition {
 export interface InputControls<A extends string = string> {
 	/** Call from eligible fixedUpdate systems. Requires fixed: true at installation. */
 	fixedStep(player?: string): FixedInput<A>;
+	/** Contribute actions to one player, or to the unified map when omitted. */
+	virtual(player?: string): VirtualInput<A>;
 	/** Active contacts at the last poll. */
 	readonly contacts: ReadonlyMap<number, PointerContact>;
 	/** Event-time coordinates of each button change at the last poll. */
@@ -426,6 +430,7 @@ interface PadRuntime {
 /** Two ping-ponged Sets backing an ActionState. Each frame we swap `active` ↔ `prev`, clear the new `active`, and refill. */
 interface ActionSlot<A extends string> {
 	buffer?: ReturnType<typeof createStepBuffer<A>>;
+	virtual?: ReturnType<typeof createVirtualInput<A>>;
 	active: Set<string>;
 	prev: Set<string>;
 }
@@ -641,9 +646,13 @@ function advanceActionSlot<A extends string>(
 
 	for (const name in map) {
 		if (!Object.hasOwn(map, name)) continue;
-		const held = isBindingActive(map[name], raw, pads);
+		const held = slot.virtual?.contributions.has(name) || isBindingActive(map[name], raw, pads);
 		if (held) nextActive.add(name);
 		slot.buffer?.observe(name, held);
+	}
+	// A source can also supply an unbound action on a dynamic (string) map.
+	if (slot.virtual) {
+		for (const name of slot.virtual.contributions.keys()) nextActive.add(name);
 	}
 }
 
@@ -757,6 +766,7 @@ export function createInputPlugin<A extends string = string, G extends string = 
 			const delta: Vector2D = { x: 0, y: 0 };
 
 			let currentUnifiedMap = unifiedActionMap;
+			let detached = false;
 
 			const keyboard: KeyboardState = {
 				isDown: (key) => frame.keysDown.has(key),
@@ -804,7 +814,11 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				if (rebase) slot.buffer.reset();
 				for (const name in map) {
 					if (!Object.hasOwn(map, name)) continue;
-					slot.buffer.observe(name, isBindingActive(map[name], raw, pads), cancelled, rebase);
+					const held = slot.virtual?.contributions.has(name) || isBindingActive(map[name], raw, pads);
+					slot.buffer.observe(name, held, cancelled, rebase);
+				}
+				if (rebase && slot.virtual) {
+					for (const name of slot.virtual.contributions.keys()) slot.buffer.observe(name, true, false, true);
 				}
 			}
 
@@ -820,9 +834,28 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				}
 			}
 
-			function fixedStep(id?: string) {
+			function getSlot(id?: string) {
 				const slot = id === undefined ? unifiedSlot : playerSlots.get(id);
 				if (!slot) throw new Error(`Unknown player '${id}'`);
+				return slot;
+			}
+
+			function virtual(id?: string) {
+				const slot = getSlot(id);
+				slot.virtual ??= createVirtualInput<A>(
+					() => !detached && (id === undefined || playerSlots.get(id) === slot),
+					(name, cancelled) => {
+						if (!slot.buffer) return;
+						const map = id === undefined ? currentUnifiedMap : playerMaps.get(id);
+						const bound = map && Object.hasOwn(map, name) && isBindingActive(map[name], raw, pads);
+						slot.buffer.observe(name, Boolean(bound || slot.virtual?.contributions.has(name)), cancelled);
+					},
+				);
+				return slot.virtual.api;
+			}
+
+			function fixedStep(id?: string) {
+				const slot = getSlot(id);
 				if (!slot.buffer) throw new Error('Enable fixed: true in createInputPlugin before reading fixed input');
 				return slot.buffer.read(world.completedFixedSteps);
 			}
@@ -832,13 +865,13 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				return {
 					actions: makeActionState<A>(slot),
 					setActionMap: (map) => {
-						if (!playerMaps.has(id)) throw new Error(`Player '${id}' was removed`);
+						if (playerSlots.get(id) !== slot) throw new Error(`Player '${id}' was removed`);
 						playerMaps.set(id, { ...map });
 						observeMap(slot, map, false, true);
 					},
 					getActionMap: () => {
 						const map = playerMaps.get(id);
-						if (!map) throw new Error(`Player '${id}' was removed`);
+						if (!map || playerSlots.get(id) !== slot) throw new Error(`Player '${id}' was removed`);
 						return { ...map };
 					},
 				};
@@ -861,10 +894,12 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				Object.assign(frame, createFrameState());
 				position.x = position.y = delta.x = delta.y = 0;
 				for (const pad of pads) Object.assign(pad, createPadRuntime());
+				unifiedSlot.virtual?.reset();
 				unifiedSlot.buffer?.reset();
 				unifiedSlot.active.clear();
 				unifiedSlot.prev.clear();
 				for (const slot of playerSlots.values()) {
+					slot.virtual?.reset();
 					slot.buffer?.reset();
 					slot.active.clear();
 					slot.prev.clear();
@@ -872,7 +907,7 @@ export function createInputPlugin<A extends string = string, G extends string = 
 			}
 
 			const inputState: InputState<A> = {
-				[controlsKey]: { reset, contacts, pointerTransitions, fixedStep },
+				[controlsKey]: { reset, contacts, pointerTransitions, fixedStep, virtual },
 				keyboard,
 				pointer,
 				gamepads: gamepadStates,
@@ -892,7 +927,11 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				removePlayer(id) {
 					const existed = playerMaps.delete(id);
 					playerHandles.delete(id);
-					playerSlots.get(id)?.buffer?.reset();
+					const slot = playerSlots.get(id);
+					slot?.virtual?.reset();
+					slot?.buffer?.reset();
+					slot?.active.clear();
+					slot?.prev.clear();
 					playerSlots.delete(id);
 					return existed;
 				},
@@ -1019,6 +1058,9 @@ export function createInputPlugin<A extends string = string, G extends string = 
 					}
 					recordPointer(contact, button, cancelled ? 'cancel' : 'up');
 				}
+				if (buttons.length) return;
+				unifiedSlot.virtual?.remove(id, cancelled);
+				for (const slot of playerSlots.values()) slot.virtual?.remove(id, cancelled);
 			}
 
 			function buttonHeld(button: number) {
@@ -1064,6 +1106,7 @@ export function createInputPlugin<A extends string = string, G extends string = 
 					}
 				})
 				.setOnDetach(() => {
+					detached = true;
 					for (const cleanup of cleanupFns) cleanup();
 					cleanupFns.length = 0;
 					reset();

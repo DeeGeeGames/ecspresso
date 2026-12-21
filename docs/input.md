@@ -98,3 +98,35 @@ slot reuse, a reconnect that waits for neutral gameplay input, and deliberate
 reassignment preserving the first press. The example makes these choices
 in application code. Persist a validated action preference, not a transient
 browser slot or a claim that a pad ID uniquely identifies a controller.
+
+## Virtual sources
+
+```ts
+const touch = controls.virtual('p1'); // omit the player ID for unified actions
+touch.press(pointerId, 'jump');
+touch.set('tilt', 'moveX', -0.7);
+touch.release(pointerId, 'jump');
+touch.clear('tilt');
+```
+
+Use a distinct string per adapter or a pointer ID per contact. A normal
+pointer up releases the matching numeric source automatically. Cancellation
+and lost capture cancel it. Use `release` or `set(..., 0)` for a tap that
+must reach the next eligible step. `clear` cancels all holds from just that
+source on that map. Reset clears all sources. A removed player's handles
+cannot affect a replacement player. No virtual input mutates raw devices.
+
+Declare a virtual-only action with an empty binding, such as `moveX: {}`.
+The same inferred action names apply to virtual, frame and fixed APIs.
+Any nonzero contribution or active physical binding holds the action.
+Virtual input affects ordinary frame actions on the next poll. Fixed
+input records transitions immediately. Read a source's current signed
+value with `touch.value('moveX', 'tilt')`. Without a source, the largest
+absolute virtual contribution wins, with the earliest still-active source
+winning ties. Values must be finite in [-1, 1]. Invalid values throw
+`RangeError` and preserve the last valid value.
+
+In the [player input example](../examples/player-input/player-input.ts),
+digital directions take precedence over the virtual stick, followed by
+the first gamepad's axes. This policy is independent of the plugin's
+button aggregation. The stick and jump pad use real pointer IDs.

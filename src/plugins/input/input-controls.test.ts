@@ -216,3 +216,88 @@ test('freezes retain ordered taps, menu reset discards them, and cancellation re
 	expect(samples.at(-1)).toEqual([8, false, 2, Array(128).fill(['activated', 'deactivated']).flat()]);
 	await world.dispose();
 });
+
+test('virtual sources combine with physical input per player, survive partial release and cancel by contact', async () => {
+	const target = new EventTarget();
+	const plugin = createInputPlugin({
+		target, fixed: true,
+		players: { p1: { jump: { codes: ['KeyJ'] }, x: {} }, p2: { jump: {}, x: {} } },
+	});
+	const world = ECSpresso.create().withFixedTimestep(1 / 8).withPlugin(plugin).build();
+	const other = ECSpresso.create().withFixedTimestep(1 / 8).withPlugin(plugin).build();
+	const input = world.getResource('inputState');
+	const controls = inputControls(input);
+	const one = controls.virtual('p1');
+	const two = controls.virtual('p2');
+	const first: unknown[] = [];
+	const second: unknown[] = [];
+	for (const [label, samples] of [['first', first], ['second', second]] as const) {
+		world.addSystem(label).inPhase('fixedUpdate').setProcess(() => {
+			const step = controls.fixedStep('p1');
+			samples.push([step.isActive('jump'), step.justActivated('jump'), step.justDeactivated('jump')]);
+		});
+	}
+	await world.initialize();
+	await other.initialize();
+	key(target, 'keydown', 'j', 'KeyJ');
+	pointer(target, 'pointerdown', 3);
+	one.press(3, 'jump');
+	pointer(target, 'pointerdown', 4);
+	one.press(4, 'jump');
+	one.set('stick', 'x', -0.5);
+	one.set('stick2', 'x', 0.5);
+	expect(one.value('x')).toBe(-0.5);
+	one.set('stick2', 'x', 0.8);
+	expect(one.value('x')).toBe(0.8);
+	expect(one.value('x', 'stick')).toBe(-0.5);
+	for (const invalid of [NaN, Infinity, -1.1, 2]) expect(() => one.set('stick', 'x', invalid)).toThrow(RangeError);
+	one.clear('stick2');
+	expect(one.value('x')).toBe(-0.5);
+	two.press('stick', 'jump');
+	world.update(1 / 8);
+	expect(input.player('p1')?.actions.justActivated('jump')).toBe(true);
+	expect(input.player('p2')?.actions.justActivated('jump')).toBe(true);
+	pointer(target, 'pointercancel', 3);
+	key(target, 'keyup', 'j', 'KeyJ');
+	world.update(1 / 8);
+	expect(input.player('p1')?.actions.isActive('jump')).toBe(true);
+	other.update(1 / 8);
+	expect(other.getResource('inputState').player('p1')?.actions.isActive('jump')).toBe(false);
+	pointer(target, 'lostpointercapture', 4);
+	world.update(1 / 8);
+	expect(input.player('p1')?.actions.justDeactivated('jump')).toBe(true);
+	expect(input.player('p2')?.actions.isActive('jump')).toBe(true);
+
+	one.press('tap', 'jump');
+	one.release('tap', 'jump');
+	world.update(1 / 16);
+	expect(input.player('p1')?.actions.justActivated('jump')).toBe(false);
+	world.update(3 / 16);
+	pointer(target, 'pointerdown', 4);
+	one.press(4, 'jump');
+	pointer(target, 'lostpointercapture', 4);
+	world.update(1 / 8);
+	expect(first).toEqual([
+		[true, true, false], [true, false, false], [false, false, true],
+		[false, true, true], [false, false, false], [false, false, false],
+	]);
+	expect(second).toEqual(first);
+	target.dispatchEvent(new Event('blur'));
+	expect(one.value('x')).toBe(0);
+	expect(two.value('jump')).toBe(0);
+	input.removePlayer('p1');
+	input.definePlayer('p1', { jump: {}, x: {} });
+	one.press('stale', 'jump');
+	world.update(1 / 8);
+	expect(input.player('p1')?.actions.isActive('jump')).toBe(false);
+	if (false) {
+		// @ts-expect-error A virtual action must belong to the configured map.
+		one.press('tap', 'other');
+		// @ts-expect-error Step readers keep the literal action names.
+		controls.fixedStep('p1').isActive('other');
+	}
+	await world.dispose();
+	await other.dispose();
+	two.press('stale', 'jump');
+	expect(two.value('jump')).toBe(0);
+});
