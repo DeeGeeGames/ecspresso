@@ -84,6 +84,10 @@ export function overlapsBeam(start: Vector2D, end: Vector2D, width: number, targ
 		&& contains(cx, cy, w + (length * c + width * s) / 2, h + (length * s + width * c) / 2, 0, strict);
 }
 
+// Allow a few rounding steps when comparing normalized times in [0, 1].
+// Keep the actual returned fraction on the closed segment.
+const fractionTolerance = 8 * Number.EPSILON;
+
 function boxEntry(x: number, y: number, dx: number, dy: number, w: number, h: number): number {
 	if ((!dx && Math.abs(x) > w) || (!dy && Math.abs(y) > h)) return Infinity;
 	const enterX = dx ? (-x - Math.sign(dx) * w) / dx : -Infinity;
@@ -91,16 +95,22 @@ function boxEntry(x: number, y: number, dx: number, dy: number, w: number, h: nu
 	const exitX = dx ? (-x + Math.sign(dx) * w) / dx : Infinity;
 	const exitY = dy ? (-y + Math.sign(dy) * h) / dy : Infinity;
 	const enter = Math.max(0, enterX, enterY);
-	return enter <= Math.min(1, exitX, exitY) ? enter : Infinity;
+	return enter <= Math.min(1, exitX, exitY) + fractionTolerance ? Math.min(enter, 1) : Infinity;
 }
 
 function circleEntry(x: number, y: number, dx: number, dy: number, r: number): number {
 	const a = dx * dx + dy * dy;
 	const b = x * dx + y * dy;
 	if (!a || b >= 0) return Infinity;
-	const discriminant = a * r * r - (x * dy - y * dx) ** 2;
-	if (discriminant < 0) return Infinity;
-	return (-b - Math.sqrt(discriminant)) / a;
+	const radiusTerm = a * r * r;
+	const cross = x * dy - y * dx;
+	const discriminant = radiusTerm - cross * cross;
+	// A decimal tangent can subtract two almost identical rounded products.
+	const tolerance = 8 * Number.EPSILON * (radiusTerm + cross * cross);
+	if (discriminant < -tolerance) return Infinity;
+	const enter = (-b - Math.sqrt(Math.max(0, discriminant))) / a;
+	if (enter < -fractionTolerance || enter > 1 + fractionTolerance) return Infinity;
+	return Math.max(0, Math.min(1, enter));
 }
 
 function entry(a: Bounds, b: Bounds, dx: number, dy: number): number {
@@ -214,10 +224,14 @@ export function createColliderQuery<L extends string>(world: ColliderWorld<L>) {
 		const dy = cast ? query.to.y - query.from.y : 0;
 		if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new RangeError('Invalid cast endpoint');
 		const hits: ColliderHit<L>[] = [];
-		const minX = a.x + Math.min(dx, 0) - a.w - a.r;
-		const minY = a.y + Math.min(dy, 0) - a.h - a.r;
-		const maxX = a.x + Math.max(dx, 0) + a.w + a.r;
-		const maxY = a.y + Math.max(dy, 0) + a.h + a.r;
+		// Reconstructing an endpoint by addition can put an edge just short
+		// of its final cell. Round outwards only for candidate selection.
+		const padX = (Math.abs(a.x) + Math.abs(dx) + a.w + a.r) * fractionTolerance;
+		const padY = (Math.abs(a.y) + Math.abs(dy) + a.h + a.r) * fractionTolerance;
+		const minX = a.x + Math.min(dx, 0) - a.w - a.r - padX;
+		const minY = a.y + Math.min(dy, 0) - a.h - a.r - padY;
+		const maxX = a.x + Math.max(dx, 0) + a.w + a.r + padX;
+		const maxY = a.y + Math.max(dy, 0) + a.h + a.r + padY;
 		// Very long rays can cover more cells than there are colliders.
 		const inv = index?.grid.invCellSize ?? 0;
 		const cells = ((maxX - minX) * inv + 1) * ((maxY - minY) * inv + 1);

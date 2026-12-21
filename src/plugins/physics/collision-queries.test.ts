@@ -89,3 +89,21 @@ function sample(indexed: boolean) {
 test('current and stale indexed queries agree with a direct scan of propagated colliders', () => {
 	expect(sample(true)).toEqual(sample(false));
 });
+
+test('decimal tangents and endpoint hits survive rounding at grid boundaries', async () => {
+	const target = { position: { x: 1.5, y: 0 }, shape: { radius: 0.2 } };
+	const ray = (y: number) => ({ from: { x: 0, y }, to: { x: 3, y } });
+	expect(castShape(ray(0.2), target)?.fraction).toBe(0.5);
+	expect(castShape(ray(0.200001), target)).toBeUndefined();
+
+	const world = ECSpresso.create().withPlugin(createTransformPlugin())
+		.withPlugin(createSpatialIndexPlugin({ cellSize: 1 })).build();
+	try {
+		world.spawn({ ...createTransform(1.1, 0), aabbCollider: { width: 0.2, height: 0.2 } });
+		world.update(0);
+		const cast = { from: { x: -10, y: 0 }, to: { x: 0.7, y: 0 }, shape: { width: 0.6, height: 0.2 } };
+		expect(createColliderQuery(world)(cast)[0]?.fraction).toBe(1);
+	} finally {
+		await world.dispose();
+	}
+});
