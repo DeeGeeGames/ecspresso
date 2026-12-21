@@ -1,9 +1,10 @@
 export interface BevyRuntime {
-	start: (canvasSelector: string, initialCount: number) => void;
+	start: (canvasSelector: string, texture: Uint8Array, beforeStep: () => void, frameRendered: () => void) => void;
 	set_collision_enabled: (enabled: boolean) => void;
 	get_count: () => number;
-	spawn_at: (x: number, y: number) => void;
-	remove_many: (count: number) => void;
+	spawn_at: (x: number, y: number, vx: number, vy: number, color: number) => void;
+	clear_balls: () => void;
+	set_camera: (x: number, y: number, zoom: number) => void;
 }
 
 export function isBevyRuntime(value: unknown): value is BevyRuntime {
@@ -12,5 +13,6 @@ export function isBevyRuntime(value: unknown): value is BevyRuntime {
 		&& 'set_collision_enabled' in value && typeof value.set_collision_enabled === 'function'
 		&& 'get_count' in value && typeof value.get_count === 'function'
 		&& 'spawn_at' in value && typeof value.spawn_at === 'function'
-		&& 'remove_many' in value && typeof value.remove_many === 'function';
+		&& 'clear_balls' in value && typeof value.clear_balls === 'function'
+		&& 'set_camera' in value && typeof value.set_camera === 'function';
 }

@@ -5,7 +5,7 @@
  * rest of the ECS. Builds a synthetic list of circle colliders, runs
  * `detectCollisions` many times, and reports throughput + heap delta for:
  *   - brute-force (no spatial index) — O(N²)
- *   - broadphase  (with spatial index) — O(N·d)
+ *   - broadphase (index already populated)
  *
  * This is the bench to use when evaluating fixes to:
  *   - tasks.local/performance/collider-info-pooling.md
@@ -58,6 +58,12 @@ function parseArgs(argv: string[]): Args {
 		else if (key === 'worldSize') parsed.worldSize = Number(value);
 		else if (key === 'radius') parsed.radius = Number(value);
 		else if (key === 'cellSize') parsed.cellSize = Number(value);
+	}
+	if (![...parsed.counts, parsed.iters].every(n => Number.isSafeInteger(n) && n > 0)) {
+		throw new Error('Counts and iterations must be positive integers');
+	}
+	if (![parsed.worldSize, parsed.radius, parsed.cellSize].every(n => Number.isFinite(n) && n > 0)) {
+		throw new Error('World size, radius and cell size must be finite and positive');
 	}
 	return parsed;
 }
@@ -114,7 +120,6 @@ function populateGrid(grid: SpatialHashGrid, colliders: BaseColliderInfo<'ball'>
 // -- Measurement --
 
 interface RunResult {
-	totalMs: number;
 	perIterMs: number;
 	pairHits: number;
 	heapDeltaMB: number;
@@ -148,9 +153,8 @@ function measure(
 
 	const totalMs = (t1 - t0) / 1e6;
 	return {
-		totalMs,
 		perIterMs: totalMs / iters,
-		pairHits: Math.round(pairHits / iters),
+		pairHits,
 		heapDeltaMB: (heapAfter - heapBefore) / (1024 * 1024),
 	};
 }
@@ -160,7 +164,7 @@ function measure(
 function main() {
 	const args = parseArgs(process.argv);
 
-	console.log('Narrowphase micro-benchmark');
+	console.log('2D collision detection only (grid build excluded)');
 	console.log(`  iters=${args.iters}  worldSize=${args.worldSize}  radius=${args.radius}  cellSize=${args.cellSize}`);
 	console.log();
 
@@ -176,13 +180,14 @@ function main() {
 
 		const brute = measure(colliders, undefined, args.iters);
 		const broad = measure(colliders, index, args.iters);
+		if (brute.pairHits !== broad.pairHits) throw new Error(`Collision pair counts differ at N=${count}`);
 
 		printRow([
 			String(count),
 			'brute',
 			brute.perIterMs.toFixed(3),
 			Math.round(1000 / brute.perIterMs).toString(),
-			String(brute.pairHits),
+			String(brute.pairHits / args.iters),
 			brute.heapDeltaMB.toFixed(2),
 		], widths);
 
@@ -191,12 +196,12 @@ function main() {
 			'broadphase',
 			broad.perIterMs.toFixed(3),
 			Math.round(1000 / broad.perIterMs).toString(),
-			String(broad.pairHits),
+			String(broad.pairHits / args.iters),
 			broad.heapDeltaMB.toFixed(2),
 		], widths);
 
-		const speedup = brute.perIterMs / broad.perIterMs;
-		console.log(`  → broadphase is ${speedup.toFixed(1)}× faster at N=${count}`);
+		const ratio = brute.perIterMs / broad.perIterMs;
+		console.log(`  Brute time / indexed detection time = ${ratio.toFixed(2)}× at N=${count}`);
 		console.log();
 	}
 }

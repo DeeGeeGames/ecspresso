@@ -5,6 +5,13 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
 	<title>Stress Test</title>
 	<link rel="stylesheet" href="../styles.css">
+	<style>
+		body > canvas, #bevy-stress-wrap {
+			position: absolute; inset: 0; margin: auto; overflow: hidden;
+			width: min(100vw, 100vh * 16 / 9) !important;
+			height: min(100vh, 100vw * 9 / 16) !important;
+		}
+	</style>
 	<script src="./stress-test.ts" type="module" defer></script>
 </head>
 <body>
