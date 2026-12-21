@@ -441,6 +441,8 @@ const DEFAULT_AXIS_THRESHOLD = 0.5;
 const DEFAULT_DEADZONE = 0.15;
 const PAD_COUNT = 4;
 const MAX_POINTER_TRANSITIONS = 256;
+// PointerEvent.buttons puts secondary before auxiliary, unlike PointerEvent.button.
+const BUTTON_MASKS = [1, 4, 2, 8, 16, 32];
 
 function createRawKeyPointerState(): RawKeyPointerState {
 	return {
@@ -1027,6 +1029,17 @@ export function createInputPlugin<A extends string = string, G extends string = 
 			function onPointerMove(event: PointerEvent) {
 				const id = event.pointerId ?? 0;
 				const held = heldContacts.get(id);
+				// Pointer Events deliver chord changes as moves between the
+				// first press and last release. Plain event targets may omit buttons.
+				const mask = BUTTON_MASKS[event.button];
+				if (held && mask && event.buttons > 0) {
+					const pressed = (event.buttons & mask) !== 0;
+					if (pressed !== held.buttons.includes(event.button)) {
+						if (pressed) onPointerDown(event);
+						else endPointer(event);
+						return;
+					}
+				}
 				updatePosition(event);
 				if (held) heldContacts.set(id, { ...held, position: { x: raw.pointerX, y: raw.pointerY } });
 			}
@@ -1035,15 +1048,17 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				const id = event.pointerId ?? 0;
 				const held = heldContacts.get(id);
 				if (!held) return;
-				const cancelled = event.type !== 'pointerup';
+				const cancelled = event.type === 'pointercancel' || event.type === 'lostpointercapture';
+				// A final up also clears stale buttons if a chord change was missed.
+				const ended = cancelled || event.buttons === 0;
 				if (!cancelled) {
-					if (!held.buttons.includes(event.button)) return;
+					if (!ended && !held.buttons.includes(event.button)) return;
 					checkPreventDefault(event);
 				}
 				// Lost capture can report synthetic (0,0) coordinates.
 				const lost = event.type === 'lostpointercapture';
 				if (!lost) updatePosition(event);
-				const buttons = cancelled ? [] : held.buttons.filter(button => button !== event.button);
+				const buttons = ended ? [] : held.buttons.filter(button => button !== event.button);
 				const contact = { ...held, buttons, position: lost ? held.position : { x: raw.pointerX, y: raw.pointerY } };
 				if (buttons.length) heldContacts.set(id, contact);
 				else {
@@ -1051,7 +1066,7 @@ export function createInputPlugin<A extends string = string, G extends string = 
 					captures.delete(id);
 				}
 				for (const button of held.buttons) {
-					if (!cancelled && button !== event.button) continue;
+					if (!ended && button !== event.button) continue;
 					if (!buttonHeld(button)) {
 						raw.pointerButtonsDown.delete(button);
 						raw.pointerButtonsReleased.add(button);

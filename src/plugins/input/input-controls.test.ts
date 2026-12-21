@@ -301,3 +301,40 @@ test('virtual sources combine with physical input per player, survive partial re
 	two.press('stale', 'jump');
 	expect(two.value('jump')).toBe(0);
 });
+
+test('chorded mouse changes arrive as moves and final up ends numeric virtual holds', async () => {
+	const target = new EventTarget();
+	const world = ECSpresso.create().withPlugin(createInputPlugin({
+		target, actions: { boost: {}, fire: { pointerButtons: [0] }, aim: { pointerButtons: [2] } },
+	})).build();
+	await world.initialize();
+	const input = world.getResource('inputState');
+	const controls = inputControls(input);
+	const touch = controls.virtual();
+	function mouse(type: string, button: number, buttons: number) {
+		target.dispatchEvent(Object.assign(new Event(type), { pointerId: 1, pointerType: 'mouse', button, buttons }));
+		world.update(0);
+	}
+	mouse('pointerdown', 0, 1);
+	touch.press(1, 'boost');
+	mouse('pointermove', 2, 3);
+	expect(controls.contacts.get(1)?.buttons).toEqual([0, 2]);
+	expect(input.actions.justActivated('aim')).toBe(true);
+	mouse('pointermove', 0, 2);
+	expect(controls.contacts.get(1)?.buttons).toEqual([2]);
+	expect(input.actions.justDeactivated('fire')).toBe(true);
+	expect(touch.value('boost')).toBe(1);
+	mouse('pointerup', 2, 0);
+	expect(controls.contacts.size).toBe(0);
+	expect(input.actions.justDeactivated('aim')).toBe(true);
+	expect(touch.value('boost')).toBe(0);
+
+	// The final release can be the only event observed outside a target.
+	mouse('pointerdown', 0, 1);
+	touch.press(1, 'boost');
+	mouse('pointerup', 2, 0);
+	expect(controls.contacts.size).toBe(0);
+	expect(input.pointer.isDown(0)).toBe(false);
+	expect(touch.value('boost')).toBe(0);
+	await world.dispose();
+});
