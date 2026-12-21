@@ -2,6 +2,13 @@
 
 All notable changes to ECSpresso are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### Added
+
+- A Bun benchmark and performance guide compare ordered traversal, lookup by
+  domain key and list replacement using existing resources and queries.
+
 ## 0.27.0
 
 ### Added
