@@ -171,6 +171,36 @@ describe('projectile contact policy', () => {
 		expect(() => shoot({ swept: true }, undefined, NaN)).toThrow(RangeError);
 	});
 
+	test('a thrown contact policy still marks the homing pose it observed', () => {
+		const { world, target, shoot } = setup({ onContact() { throw new Error('contact failed'); } });
+		world.addSystem('watch-movement')
+			.addQuery('moved', { with: ['localTransform', 'projectile'], changed: ['localTransform'] })
+			.setProcess(() => {});
+		const shot = shoot({ swept: true }, target(15).id);
+		world.update(dt);
+		expect(shot.components.localTransform.x).toBe(10);
+		expect(() => world.update(dt)).toThrow('contact failed');
+		expect(shot.components.localTransform.x).toBe(15);
+		expect(world.getEntitiesWithQuery(['projectile'], [], ['localTransform']).map(entity => entity.id)).toEqual([shot.id]);
+	});
+
+	test('teardown from a hit callback stops further travel and change marks', async () => {
+		for (const homing of [false, true]) {
+			const { world, target, shoot } = setup();
+			await world.initialize();
+			try {
+				const enemy = target(5);
+				shoot({ swept: true, range: 12 }, homing ? enemy.id : undefined);
+				const next = shoot({ swept: true, range: 12 }, homing ? enemy.id : undefined);
+				world.eventBus.subscribe('projectileHit', () => { void world.dispose(); });
+				world.update(dt);
+				expect(next.components.localTransform.x).toBe(0);
+			} finally {
+				await world.dispose();
+			}
+		}
+	});
+
 	test('a child hurtbox is sampled after explicit fixed propagation', () => {
 		const world = ECSpresso.create().withFixedTimestep(dt)
 			.withPlugin(createTransformPlugin({ phase: 'fixedUpdate' }))

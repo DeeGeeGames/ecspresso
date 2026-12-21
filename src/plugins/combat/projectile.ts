@@ -297,7 +297,7 @@ export function createProjectilePlugin<G extends string = 'combat', L extends st
 					if (!liveTarget(hit)) continue;
 					const action = options?.onContact?.({ projectileId: id, hit, contacts });
 					if (options?.onContact) {
-						if (world.getComponent(id, 'projectile') !== shot) return;
+						if (world.entityManager.isClosed || world.getComponent(id, 'projectile') !== shot) return;
 						if (action === 'ignore' || !liveTarget(hit)) continue;
 					}
 					const stop = action === 'remove' || (action === undefined && first);
@@ -307,7 +307,7 @@ export function createProjectilePlugin<G extends string = 'combat', L extends st
 						position.y = y + (to.y - y) * fraction;
 					}
 					publishHit(id, hit.entityId, shot);
-					if (world.getComponent(id, 'projectile') !== shot) return;
+					if (world.entityManager.isClosed || world.getComponent(id, 'projectile') !== shot) return;
 					if (action !== 'continue') remove = true;
 					if (stop) break;
 				}
@@ -355,8 +355,12 @@ export function createProjectilePlugin<G extends string = 'combat', L extends st
 						const dy = targetTransform.y - localTransform.y;
 						if (usesContactQuery(projectile)) {
 							query ??= createColliderQuery<L>(world);
-							advance(entity.id, localTransform, dx, dy, dt, query, true);
-							ecs.markChanged(entity.id, 'localTransform');
+							try {
+								advance(entity.id, localTransform, dx, dy, dt, query, true);
+							} finally {
+								if (!ecs.entityManager.isClosed) ecs.markChanged(entity.id, 'localTransform');
+							}
+							if (ecs.entityManager.isClosed) return;
 							continue;
 						}
 						const distSq = dx * dx + dy * dy;
@@ -394,6 +398,7 @@ export function createProjectilePlugin<G extends string = 'combat', L extends st
 							if (projectileTarget) continue;
 							query ??= createColliderQuery<L>(world);
 							advance(entity.id, localTransform, projectileDirection.x, projectileDirection.y, dt, query, false);
+							if (world.entityManager.isClosed) return;
 							continue;
 						}
 						const step = projectile.speed * dt;
