@@ -1044,11 +1044,21 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				if (held) heldContacts.set(id, { ...held, position: { x: raw.pointerX, y: raw.pointerY } });
 			}
 
+			function endVirtualContact(id: number, cancelled: boolean) {
+				unifiedSlot.virtual?.remove(id, cancelled);
+				for (const slot of playerSlots.values()) slot.virtual?.remove(id, cancelled);
+			}
+
 			function endPointer(event: PointerEvent) {
 				const id = event.pointerId ?? 0;
 				const held = heldContacts.get(id);
-				if (!held) return;
 				const cancelled = event.type === 'pointercancel' || event.type === 'lostpointercapture';
+				if (!held) {
+					// A sibling UI element can start a virtual hold outside the
+					// plugin's target. End it without inventing a raw transition.
+					if (cancelled || !event.buttons) endVirtualContact(id, cancelled);
+					return;
+				}
 				// A final up also clears stale buttons if a chord change was missed.
 				const ended = cancelled || event.buttons === 0;
 				if (!cancelled) {
@@ -1073,9 +1083,7 @@ export function createInputPlugin<A extends string = string, G extends string = 
 					}
 					recordPointer(contact, button, cancelled ? 'cancel' : 'up');
 				}
-				if (buttons.length) return;
-				unifiedSlot.virtual?.remove(id, cancelled);
-				for (const slot of playerSlots.values()) slot.virtual?.remove(id, cancelled);
+				if (!buttons.length) endVirtualContact(id, cancelled);
 			}
 
 			function buttonHeld(button: number) {

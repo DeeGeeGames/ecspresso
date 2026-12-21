@@ -336,5 +336,13 @@ test('chorded mouse changes arrive as moves and final up ends numeric virtual ho
 	expect(controls.contacts.size).toBe(0);
 	expect(input.pointer.isDown(0)).toBe(false);
 	expect(touch.value('boost')).toBe(0);
+
+	// A separate overlay can own the down while only the window sees the up.
+	for (const terminal of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+		touch.press(1, 'boost');
+		mouse(terminal, 0, 0);
+		expect(touch.value('boost')).toBe(0);
+		expect(controls.pointerTransitions).toEqual([]);
+	}
 	await world.dispose();
 });
