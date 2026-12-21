@@ -145,6 +145,26 @@ export type KeyCode =
 	| MediaControllerKey | SpeechKey | DocumentKey | LaunchKey | BrowserKey | NumpadKey
 	| 'Unidentified' | 'Dead';
 
+/**
+ * Physical keyboard locations (KeyboardEvent.code), independent of layout.
+ * A missing or Unidentified code contributes only to logical key bindings.
+ */
+export type PhysicalKey =
+	| `Key${Uppercase<LowercaseLetter>}` | `Digit${Digit}`
+	| 'Backquote' | 'Backslash' | 'BracketLeft' | 'BracketRight' | 'Comma'
+	| 'Equal' | 'IntlBackslash' | 'IntlRo' | 'IntlYen' | 'Minus' | 'Period' | 'Quote'
+	| 'Semicolon' | 'Slash' | `${'Alt' | 'Control' | 'Meta' | 'Shift'}${'Left' | 'Right'}`
+	| 'Backspace' | 'CapsLock' | 'ContextMenu' | 'Enter' | 'Space' | 'Tab'
+	| 'Convert' | 'KanaMode' | `Lang${1 | 2 | 3 | 4 | 5}` | 'NonConvert'
+	| 'Delete' | 'Insert' | NavigationKey | 'NumLock'
+	| `Numpad${Digit | 'Add' | 'Backspace' | 'Clear' | 'ClearEntry' | 'Comma' | 'Decimal'
+		| 'Divide' | 'Enter' | 'Equal' | 'Hash' | 'MemoryAdd' | 'MemoryClear' | 'MemoryRecall'
+		| 'MemoryStore' | 'MemorySubtract' | 'Multiply' | 'ParenLeft' | 'ParenRight' | 'Star' | 'Subtract'}`
+	| 'Escape' | Extract<FunctionKey, `F${number}`> | 'Fn' | 'FnLock' | 'PrintScreen' | 'ScrollLock' | 'Pause'
+	| BrowserKey | 'Eject' | 'LaunchApp1' | 'LaunchApp2' | 'LaunchMail' | 'MediaPlayPause'
+	| 'MediaSelect' | 'MediaStop' | 'MediaTrackNext' | 'MediaTrackPrevious' | 'Power' | 'Sleep'
+	| 'AudioVolumeDown' | 'AudioVolumeMute' | 'AudioVolumeUp' | 'WakeUp';
+
 export interface KeyboardState {
 	isDown(key: KeyCode): boolean;
 	justPressed(key: KeyCode): boolean;
@@ -185,7 +205,23 @@ export interface PlayerInput<A extends string = string> {
 	getActionMap(): Readonly<ActionMap<A>>;
 }
 
+export interface InputControls {
+	/** Clear held input and edges immediately on a context change. Maps survive. */
+	reset(): void;
+}
+
+// Keep structural InputState providers (for example, UI test doubles) valid.
+const controlsKey = Symbol('inputControls');
+
+/** Get the controls supplied by createInputPlugin for this installation. */
+export function inputControls<A extends string>(input: InputState<A>): InputControls {
+	const controls = input[controlsKey];
+	if (!controls) throw new Error('Expected inputState from createInputPlugin');
+	return controls;
+}
+
 export interface InputState<A extends string = string> {
+	readonly [controlsKey]?: InputControls;
 	readonly keyboard: KeyboardState;
 	readonly pointer: PointerState;
 	/** Always length 4 (standard web gamepad slot count). Disconnected slots return `connected: false`. */
@@ -219,6 +255,8 @@ export interface GamepadAxisRef {
 
 export interface ActionBinding {
 	keys?: KeyCode[];
+	/** Bind physical locations, e.g. KeyW on both QWERTY and AZERTY. */
+	codes?: PhysicalKey[];
 	/** Pointer (mouse/touch) button indices — 0 = primary, 1 = auxiliary, 2 = secondary, etc. */
 	pointerButtons?: number[];
 	gamepadButtons?: GamepadButtonRef[];
@@ -278,6 +316,8 @@ export interface InputPluginOptions<A extends string = string, G extends string 
 	 * Ignored when `shouldPreventDefault` is provided.
 	 */
 	preventDefaultKeys?: KeyCode[];
+	/** Physical locations to suppress unless shouldPreventDefault is supplied. */
+	preventDefaultCodes?: PhysicalKey[];
 	/**
 	 * Pointer button indices whose browser default behaviour should be suppressed (e.g. `[0, 2]`).
 	 * Ignored when `shouldPreventDefault` is provided.
@@ -312,6 +352,7 @@ export function gamepadAxisOn(pad: number, axis: number, direction: 1 | -1, thre
 
 interface RawKeyPointerState {
 	keysDown: Set<string>;
+	keyByCode: Map<string, string>;
 	keysPressed: string[];
 	keysReleased: string[];
 	pointerButtonsDown: Set<number>;
@@ -369,6 +410,7 @@ const PAD_COUNT = 4;
 function createRawKeyPointerState(): RawKeyPointerState {
 	return {
 		keysDown: new Set(),
+		keyByCode: new Map(),
 		keysPressed: [],
 		keysReleased: [],
 		pointerButtonsDown: new Set(),
@@ -539,9 +581,11 @@ function pollGamepadsInto(pads: PadRuntime[], pollFn: () => ReadonlyArray<Gamepa
 function isBindingActive(
 	binding: ActionBinding,
 	keysDown: ReadonlySet<string>,
+	keyByCode: ReadonlyMap<string, string>,
 	pointerButtonsDown: ReadonlySet<number>,
 	pads: ReadonlyArray<PadRuntime>,
 ): boolean {
+	if (binding.codes?.some((code) => keyByCode.has(code))) return true;
 	if (binding.keys?.some((k) => keysDown.has(k))) return true;
 	if (binding.pointerButtons?.some((b) => pointerButtonsDown.has(b))) return true;
 	if (binding.gamepadButtons?.some(({ pad, button }) => pads[pad]?.buttonsDown.has(button) ?? false)) return true;
@@ -560,6 +604,7 @@ function advanceActionSlot(
 	slot: ActionSlot,
 	map: ActionMap,
 	keysDown: ReadonlySet<string>,
+	keyByCode: ReadonlyMap<string, string>,
 	pointerButtonsDown: ReadonlySet<number>,
 	pads: ReadonlyArray<PadRuntime>,
 ): void {
@@ -569,7 +614,7 @@ function advanceActionSlot(
 	nextActive.clear();
 
 	for (const [name, binding] of Object.entries(map)) {
-		if (isBindingActive(binding, keysDown, pointerButtonsDown, pads)) nextActive.add(name);
+		if (isBindingActive(binding, keysDown, keyByCode, pointerButtonsDown, pads)) nextActive.add(name);
 	}
 }
 
@@ -630,9 +675,11 @@ export function createInputPlugin<A extends string = string, G extends string = 
 		coordinateTransform,
 		shouldPreventDefault,
 		preventDefaultKeys,
+		preventDefaultCodes,
 		preventDefaultPointerButtons,
 	} = options ?? {};
 
+	const preventCodeSet = new Set<string>(preventDefaultCodes ?? []);
 	const preventKeySet = new Set<string>(preventDefaultKeys ?? []);
 	const preventPointerSet = new Set<number>(preventDefaultPointerButtons ?? []);
 
@@ -642,7 +689,7 @@ export function createInputPlugin<A extends string = string, G extends string = 
 			return;
 		}
 		if ('key' in e) {
-			if (preventKeySet.has(e.key)) e.preventDefault();
+			if (preventKeySet.has(e.key) || preventCodeSet.has(e.code)) e.preventDefault();
 		} else {
 			if (preventPointerSet.has(e.button)) e.preventDefault();
 		}
@@ -738,7 +785,21 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				playerHandles.set(id, createPlayerHandle(id));
 			}
 
+			function reset() {
+				Object.assign(raw, createRawKeyPointerState());
+				Object.assign(frame, createFrameState());
+				position.x = position.y = delta.x = delta.y = 0;
+				for (const pad of pads) Object.assign(pad, createPadRuntime());
+				unifiedSlot.active.clear();
+				unifiedSlot.prev.clear();
+				for (const slot of playerSlots.values()) {
+					slot.active.clear();
+					slot.prev.clear();
+				}
+			}
+
 			const inputState: InputState<A> = {
+				[controlsKey]: { reset },
 				keyboard,
 				pointer,
 				gamepads: gamepadStates,
@@ -767,19 +828,31 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				},
 			};
 
-			function onKeyDown(e: Event) {
-				const ke = e as KeyboardEvent;
-				if (ke.repeat) return;
-				checkPreventDefault(ke);
-				raw.keysDown.add(ke.key);
-				raw.keysPressed.push(ke.key);
+			function keyIdentity(event: KeyboardEvent) {
+				return event.code && event.code !== 'Unidentified' ? event.code : `logical:${event.key}`;
 			}
 
-			function onKeyUp(e: Event) {
-				const ke = e as KeyboardEvent;
-				checkPreventDefault(ke);
-				raw.keysDown.delete(ke.key);
-				raw.keysReleased.push(ke.key);
+			function onKeyDown(event: KeyboardEvent) {
+				if (typeof event.key !== 'string') return;
+				checkPreventDefault(event);
+				const id = keyIdentity(event);
+				if (event.repeat || raw.keyByCode.has(id)) return;
+				raw.keyByCode.set(id, event.key);
+				raw.keysDown.add(event.key);
+				raw.keysPressed.push(event.key);
+			}
+
+			function onKeyUp(event: KeyboardEvent) {
+				if (typeof event.key !== 'string') return;
+				checkPreventDefault(event);
+				const id = keyIdentity(event);
+				const key = raw.keyByCode.get(id);
+				if (key === undefined) return;
+				raw.keyByCode.delete(id);
+				// ShiftLeft and ShiftRight can hold the same logical key.
+				for (const held of raw.keyByCode.values()) if (held === key) return;
+				raw.keysDown.delete(key);
+				raw.keysReleased.push(key);
 			}
 
 			function onPointerDown(e: Event) {
@@ -809,9 +882,12 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				raw.pointerButtonsReleased.push(pe.button);
 			}
 
-			function addListener(type: string, handler: (e: Event) => void) {
-				target.addEventListener(type, handler);
-				cleanupFns.push(() => { target.removeEventListener(type, handler); });
+			function addListener<K extends keyof WindowEventMap>(
+				type: K, handler: (event: WindowEventMap[K]) => void, source: EventTarget = target,
+			) {
+				const listener: EventListenerObject = { handleEvent: handler };
+				source.addEventListener(type, listener);
+				cleanupFns.push(() => source.removeEventListener(type, listener));
 			}
 
 			world.addResource('inputState', inputState);
@@ -825,6 +901,15 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				.inPhase(phase)
 				.inGroup(systemGroup)
 				.setOnInitialize(() => {
+					addListener('blur', reset);
+					if (typeof window !== 'undefined' && target !== window) addListener('blur', reset, window);
+					if (typeof document !== 'undefined') {
+						const onVisibilityChange = () => {
+							if (document.hidden) reset();
+						};
+						document.addEventListener('visibilitychange', onVisibilityChange);
+						cleanupFns.push(() => document.removeEventListener('visibilitychange', onVisibilityChange));
+					}
 					addListener('keydown', onKeyDown);
 					addListener('keyup', onKeyUp);
 					addListener('pointerdown', onPointerDown);
@@ -834,6 +919,7 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				.setOnDetach(() => {
 					for (const cleanup of cleanupFns) cleanup();
 					cleanupFns.length = 0;
+					reset();
 				})
 				.setProcess(() => {
 					// Pads must be polled before action computation so a single frame reflects
@@ -846,10 +932,10 @@ export function createInputPlugin<A extends string = string, G extends string = 
 					delta.x = frame.pointerDeltaX;
 					delta.y = frame.pointerDeltaY;
 
-					advanceActionSlot(unifiedSlot, currentUnifiedMap, frame.keysDown, frame.pointerButtonsDown, pads);
+					advanceActionSlot(unifiedSlot, currentUnifiedMap, frame.keysDown, raw.keyByCode, frame.pointerButtonsDown, pads);
 					for (const [id, map] of playerMaps) {
 						const slot = ensurePlayerSlot(id);
-						advanceActionSlot(slot, map, frame.keysDown, frame.pointerButtonsDown, pads);
+						advanceActionSlot(slot, map, frame.keysDown, raw.keyByCode, frame.pointerButtonsDown, pads);
 					}
 				});
 		});
