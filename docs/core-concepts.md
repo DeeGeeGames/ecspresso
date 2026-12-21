@@ -203,3 +203,47 @@ releasing resource dependencies. A transition interrupted by disposal rejects
 instead of activating another screen. An exit already underway is not repeated.
 If an entity-removal observer throws, remaining observers, component cleanup,
 and descendant removal still run; removal then reports an aggregate error.
+
+## Integrating an existing simulation
+
+A game with an ordered simulation, browser controls and a custom renderer
+can adopt each part independently.
+
+1. Keep one authoritative step and its ordered data in a resource. Call
+   the same step directly and in a fixed system. Compare the projected
+   state after every step with a seed and a script of inputs. The
+   [conveyor](systems.md#keeping-a-domain-step-in-one-place) and its
+   [replay](systems.md#replaying-the-conveyor) show how to remove a second
+   list of systems that only repeats the order of ordinary function calls.
+2. Create entities where independent lifetime, queries or presentation
+   justify them. A separate view entity lets a game destroy a model and
+   keep simulating. Declare required query writes with `mutates` or use
+   `mutateComponent` for one entity. Reserve reactive entry and exit for
+   membership. A key edit can leave membership unchanged.
+3. Start with the domain array for ordered traversal. For an ordering
+   specific to one consumer, copy query results into caller-owned storage
+   and sort by rank with a stable key for ties. For repeated lookups,
+   measure scanning against maintaining a map, including replacements,
+   removals and edits to the key. If the application owns a list replacement,
+   validate unique keys first and reuse retained IDs. Keep identity and
+   invalidation rules close to the writer.
+4. Use [frame diagnostics](performance.md#measuring-one-complete-update)
+   to separate repeated calls from expensive individual steps. Time the
+   domain function separately and compare warmed runs with diagnostics off.
+   A system duration includes application code. Query rows measure volume,
+   and change marks measure published writes.
+5. Keep menu input polling while gameplay is disabled. Read
+   [fixed input](input.md#fixed-step-input) only in eligible gameplay steps.
+   Skip reads to preserve taps through a short freeze. Reset on context
+   changes before resuming. A group gates entire systems and the world
+   accumulator continues. At an eighth-second interval, pausing after a
+   sixteenth and spending seven sixteenths in menus leaves zero remainder.
+   Gameplay resumes on the next world step, another eighth away. This
+   technique cannot freeze a separate fractional clock or only some entities
+   in a common timer system.
+6. Keep two simulation poses and interpolate the display before transform
+   propagation. With a supplied renderer, one application loop calls
+   `world.update` and [renderFrame](built-in-plugins.md#threejs-post-processing)
+   draws after sync. Give GPU assets explicit owners. Keep view disposal
+   separate from plugin registration teardown and await plugin removal
+   before reinstalling. See [plugin ownership](plugins.md).

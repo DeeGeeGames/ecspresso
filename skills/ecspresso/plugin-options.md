@@ -37,3 +37,55 @@ or `uiProgressBar`. Buttons use `uiButton`, `uiInteractive`, `uiInteraction`
 and `uiDisabled` with AABB hit testing and `uiButtonPressed` / `uiButtonHovered`.
 For a rolling `uiMessageLog`, call `appendLogLine(ecs, entityId, line)` with
 a `LogFragment[]` line to publish `uiLogAppended`.
+
+## Input delivery
+
+Since 0.27, use `codes: ['KeyW']` for physical locations and `keys` for
+logical characters. Get `inputControls(world.getResource('inputState'))`
+from the input plugin for independent contacts, pointer transitions and
+context reset. Set `capturePointers: true` for controls dragged outside
+the target. Positions on transitions are captured at event time.
+
+Enable `fixed: true` for taps that must survive zero or multiple steps.
+Read `controls.fixedStep(playerId)` only inside eligible fixed systems.
+Omit the player for the unified map. All readers of a step share a view.
+Copy records before the next step. Count repeated taps via `transitions`
+and check `dropped` if a pause could exceed 256 pending records. Skip
+reads during a short gameplay freeze. Reset before changing contexts and
+before the first resumed step to avoid replaying menu actions. Keep the
+poll active for frame input. Polling cannot recover unsampled gamepad taps.
+
+Use `controls.virtual(playerId)` to press, release, set or clear one
+source. Use the pointer ID for automatic contact cleanup or a distinct
+string for an adapter. Declare an empty binding for a virtual-only action.
+Signed values must be finite in [-1, 1]. Read the strongest contribution
+with `value(action)` or inspect a particular source with `value(action, source)`.
+The game chooses between digital, virtual and raw gamepad movement.
+
+## 2D queries and projectiles
+
+Since 0.27, the spatial index rebuilds at 950 in fixed update (local poses)
+and 400 in post-update (world poses). Order world-space queries after
+transform propagation. `createColliderQuery(world)` from the collision
+plugin samples one batch of colliders. Resample after edits. Pass
+`{ from, to, shape, layers, exclude }` or omit the shape for a ray.
+The first hit has the smallest entry fraction, with entity ID breaking
+ties. For ordinary data use `castShape`, `overlapsShape` or `overlapsBeam`.
+
+For fast shots pass `{ swept: true, range, lifetime }` as the fourth
+argument of `createProjectile`. Range is in world units and lifetime in
+seconds. Use unparented projectiles and current world transforms for
+targets. Sweeps default to the first eligible contact. For piercing or
+obstruction rules use the plugin's `onContact` and handle repeated overlaps
+in the application. With `publishDamage: false`, route a child hit to the
+appropriate owner yourself. Existing three-argument shots use endpoint
+collision events and can publish multiple hits before command playback.
+
+## Frame diagnostics
+
+In 0.27 call `world.enableDiagnostics(true)` before updating or install
+the diagnostics plugin. Read `world.diagnosticsFrame` after a successful
+update for fixed steps, remaining and discarded seconds, per-label calls
+and total milliseconds, query rows, event counts and recorded change marks.
+A skipped process has no entry. Keep earlier snapshots for comparison.
+Disabling collection clears the current snapshot.

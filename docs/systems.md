@@ -451,7 +451,7 @@ unsubscribe();
 ## Keeping a domain step in one place
 
 Run `bun examples/conveyor/direct.ts` from the repository root. The
-[conveyor](../examples/conveyor/conveyor.ts) accepts a parcel, advances
+[conveyor](https://github.com/DeeGeeGames/ecspresso/blob/master/examples/conveyor/conveyor.ts) accepts a parcel, advances
 the belt and counts deliveries in one function. A stopped belt returns
 before accepting anything. The first parcel moves on its first step and
 reaches position three on step three. At eight steps per second the example

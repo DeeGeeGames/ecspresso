@@ -23,7 +23,7 @@ when a plugin registers multiple systems or is event-driven.
 
 | Plugin | Import Path | Default Phase | Description |
 |--------|-------------|---------------|-------------|
-| Input | `ecspresso/plugins/input/input` | `preUpdate` | Frame-accurate keyboard/pointer/gamepad input with action mapping; [input ownership](recipes.md#input-ownership) and per-player maps |
+| Input | `ecspresso/plugins/input/input` | `preUpdate` | [Frame, fixed and virtual input](plugin-options.md#input-delivery) and [input ownership](recipes.md#input-ownership) |
 | Selection | `ecspresso/plugins/input/selection` | `preUpdate + render` | Pointer-driven click and box selection with renderer-aware visual feedback |
 | Timers | `ecspresso/plugins/scripting/timers` | `preUpdate` | Named timers, completion flags and callbacks. [Details](plugin-options.md#timer-slots) |
 | Coroutine | `ecspresso/plugins/scripting/coroutine` | `update` | Generator-based coroutines for sequenced logic |
@@ -34,7 +34,7 @@ when a plugin registers multiple systems or is event-driven.
 | Transform | `ecspresso/plugins/spatial/transform` | `postUpdate` | Hierarchical 2D transform propagation (local/world) |
 | Transform 3D | `ecspresso/plugins/spatial/transform3D` | `postUpdate` | Hierarchical 3D transform propagation with quaternion composition |
 | Bounds | `ecspresso/plugins/spatial/bounds` | `postUpdate` | Screen bounds enforcement (destroy, clamp, wrap) |
-| Collision | `ecspresso/plugins/physics/collision` | `postUpdate` | Layer-based AABB/circle collision detection with events |
+| Collision | `ecspresso/plugins/physics/collision` | `postUpdate` | AABB/circle events and [2D casts and overlaps](plugin-options.md#2d-queries-and-projectiles) |
 | Collision 3D | `ecspresso/plugins/physics/collision3D` | `postUpdate` | Layer-based AABB3D/sphere collision detection with events |
 | Spatial Index | `ecspresso/plugins/spatial/spatial-index` | `fixedUpdate + postUpdate` | Spatial hashing for efficient proximity queries |
 | Spatial Index 3D | `ecspresso/plugins/spatial/spatial-index3D` | `fixedUpdate + postUpdate` | 3D spatial hashing for efficient proximity queries and broadphase acceleration |
@@ -50,10 +50,10 @@ when a plugin registers multiple systems or is event-driven.
 | Behavior Tree | `ecspresso/plugins/ai/behavior-tree` | `update` | Composable priority-driven AI via behavior trees with hybrid traversal. Top-level helpers are blackboard-only; use `ecs.getHelpers(createBehaviorTreeHelpers)` after `.build()` when leaves need app-specific ECS component/resource/event types |
 | Pathfinding | `ecspresso/plugins/ai/pathfinding` | `update` | A* on a weighted nav grid; produces waypoints consumed by steering |
 | Health | `ecspresso/plugins/combat/health` | (event-driven) | Health/damage/death lifecycle |
-| Projectile | `ecspresso/plugins/combat/projectile` | `update` | Homing + linear projectile movement, collision integration |
+| Projectile | `ecspresso/plugins/combat/projectile` | `update` | [Homing and linear shots](plugin-options.md#2d-queries-and-projectiles) with optional swept hits |
 | Iso Projection | `ecspresso/plugins/isometric/projection` | `render` | Cartesian→isometric coordinate projection, iso camera sync |
 | Iso Depth Sort | `ecspresso/plugins/isometric/depth-sort` | `render` | Isometric z-ordering by world position |
-| Diagnostics | `ecspresso/plugins/debug/diagnostics` | `render` | Performance monitoring and debug overlay |
+| Diagnostics | `ecspresso/plugins/debug/diagnostics` | `render` | [Frame diagnostics](plugin-options.md#frame-diagnostics) and debug overlay |
 | 2D Renderer | `ecspresso/plugins/rendering/renderer2D` | `render` | Automated PixiJS scene graph wiring |
 | 3D Renderer | `ecspresso/plugins/rendering/renderer3D` | `render` | Three.js scene graph sync and [custom renderFrame](recipes.md#custom-rendering) |
 | UI / HUD | `ecspresso/plugins/ui/ui` | `preUpdate + render` | Screen-space HUD, interaction and message logs. [Details](plugin-options.md#hud-components) |

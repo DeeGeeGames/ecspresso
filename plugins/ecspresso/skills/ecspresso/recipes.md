@@ -107,6 +107,14 @@ renderer resources with their owner. Verify a moving entity, camera changes,
 resize and removal in the rendered frame. For older packages inspect the
 existing adapter before considering an upgrade.
 
+Keep the last two simulation poses separate from the display. Interpolate
+the local display pose using `interpolationAlpha` in post-update before
+`transform3DSystems.propagate`. Reset both samples on teleport and resume.
+Keep a stable group for replacing content and a separate component for
+owned assets. Preserve the renderer's detach callback and release shared
+assets only after their last user. See the
+[Three.js example](https://github.com/DeeGeeGames/ecspresso/tree/master/examples/renderer-3d).
+
 ## Simulation clocks
 
 Identify which clock drives each state change. A frame can run zero or

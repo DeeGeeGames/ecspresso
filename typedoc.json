@@ -52,6 +52,8 @@
 		"docs/assets.md",
 		"docs/screens.md",
 		"docs/built-in-plugins.md",
+		"docs/input.md",
+		"docs/collision-queries.md",
 		"docs/type-safety.md",
 		"docs/performance.md"
 	],
