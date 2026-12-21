@@ -480,3 +480,24 @@ rendering or comparison work. It reports direct calls, scheduled steps with
 an empty display query and scheduled steps with a display write. Compare
 the full paths across repeated runs. Their difference includes scheduling,
 resource injection, queries, change tracking and runtime noise.
+
+## Replaying the conveyor
+
+Run `bun examples/conveyor/replay.ts`. The example validates version 1,
+the seed and every input before starting a fresh world. It resets the
+injected lane generator and uses `completedFixedSteps` inside the fixed
+system to read inputs 0, 1, 2 and 3. The last three share one outer
+`currentTick` in the grouped run. A schedule that asks for twelve steps
+at once reports eight completed. Each run awaits disposal even on failure.
+
+The single-step and grouped traces agree. Increasing only the second
+advance prints `First difference` at index 1 with seed 42. A should be
+at position two but has already been delivered. Both runs finish with
+deliveries A and B. Sampling only at frame boundaries would miss this.
+
+The comparison captures parcel IDs, positions, lanes and ordered deliveries
+immediately after the domain operation, before command playback. It excludes
+ECS handles, the display, pending commands and the generator's internal
+state. Extend that projection when comparing other effects. External input,
+randomness, frame callbacks or asynchronous work that changes simulation
+state must also be controlled for a reproducible replay.
