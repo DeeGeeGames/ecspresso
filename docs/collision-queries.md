@@ -80,3 +80,65 @@ Queries do not dispatch events, change entities or resolve contacts.
 
 Run `bun examples/collision-queries/casts.ts` for the thin-target and diagonal
 beam cases. The beam hits the box at (5, 5) and misses the box at (8, 2).
+
+## Projectiles
+
+The original `createProjectile(damage, speed, sourceId)` listens for
+`collision` events. A shot can cross a thin target without an endpoint
+overlap. Multiple endpoint overlaps can each publish a hit before queued
+removal runs. That path remains available unchanged.
+
+An optional fourth argument selects per-move queries for a **root** projectile
+with a direction or homing target. Import `createProjectile` from
+`ecspresso/plugins/combat/projectile`.
+
+```typescript
+const shot = world.spawn({
+  ...createTransform(0, 0),
+  ...layers.shot(),
+  ...createAABBCollider(1, 1),
+  ...createProjectile(2, 600, source.id, {
+    lifetime: 0.25, range: 80, swept: true, hitPolicy: 'first',
+  }),
+  ...createProjectileDirection(1, 0),
+});
+```
+
+- `lifetime` counts down in seconds and `range` in world units traveled.
+  Omit either limit to leave it unbounded. The plugin clips linear and homing
+  movement to the earliest limit, checks contacts and queues one removal on
+  expiry. Zero limits check the starting pose. At zero speed, lifetime still
+  runs and range stays unchanged. Negative or non-finite limits and invalid
+  speeds on opted-in shots throw `RangeError`. Give each shot its own component.
+- `swept: true` tests the entire clipped segment, including its endpoints and
+  tangents, and defaults to `'first'`. Without a sweep, an explicit policy or
+  a travel limit checks strict overlaps at the clipped endpoint and defaults
+  to `'all'`. Both paths exclude the shot and its source and apply the usual
+  two-sided layer test. A collider and a layer are required to hit anything.
+- Contacts are processed by entry fraction, then entity ID. `'first'` publishes
+  once and stops a swept shot at first contact. `'all'` processes the full
+  list and queues removal if a hit occurred. Native collision events never
+  repeat hits for these shots. Automatic damage retains its original payload.
+- The plugin's optional `onContact({ projectileId, hit, contacts })` can
+  override the policy for each eligible contact. Return `'ignore'` to skip,
+  `'continue'` to publish and pierce, `'remove'` to publish and stop, or
+  `undefined` to use the policy. A collider appears once per movement step.
+  A piercing shot still touching it on the next step can hit again. Keep a
+  per-shot set in the game if repeats should be ignored.
+
+The default movement phase is `update`. Set `phase: 'fixedUpdate'` to consume
+time and process hits per fixed step, including catch-up steps. Frames without
+a step consume no fixed lifetime. Movement samples targets at their current
+**world transforms** once per movement system. For child hurtboxes, propagate
+after changing parents and before both movement systems. For example, use
+fixed propagation at priority 500 and fixed projectiles at 300. A newly
+spawned child queried before propagation can still have its local pose in its
+world transform. Keep projectiles themselves unparented so the movement and
+query coordinates agree. Moving-target continuous physics is outside this
+model. When using legacy collisions, propagate **after** projectile movement
+and before collision detection to expose the new endpoint.
+
+Run `bun examples/collision-queries/projectiles.ts` for both legacy cases,
+first-hit selection, a clipped miss, and three fixed steps of piercing. The
+example checks tied solids in `contacts`, disables automatic damage with
+`publishDamage: false`, and routes child hurtbox hits to their parent.
