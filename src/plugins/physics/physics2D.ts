@@ -474,10 +474,7 @@ export function createPhysics2DPlugin<L extends string = string, G extends strin
 			// Grow-only pool of Physics2DColliderInfo slots reused across frames.
 			// Steady-state: zero allocations per frame once the pool is warm.
 			const colliderPool: Physics2DColliderInfo<L>[] = [];
-			const broadphaseScratch = createBroadphaseScratch<Physics2DColliderInfo<L>>();
-			// Cached spatial index reference (resolved once on first frame).
-			let cachedSI: SpatialIndex | undefined;
-			let siResolved = false;
+			const broadphaseScratch = createBroadphaseScratch();
 
 			const ensureSlot = (idx: number, entityId: number, layer: L, collidesWith: readonly L[], rigidBody: RigidBody, velocity: Vector2D): Physics2DColliderInfo<L> => {
 				let slot = colliderPool[idx];
@@ -569,11 +566,8 @@ export function createPhysics2DPlugin<L extends string = string, G extends strin
 						count++;
 					}
 
-					if (!siResolved) {
-						cachedSI = ecs.tryGetResource<SpatialIndex>('spatialIndex');
-						siResolved = true;
-					}
-					detectCollisions(colliderPool, count, broadphaseScratch, cachedSI, resolvePhysicsContact, ecs);
+					const spatialIndex = ecs.tryGetResource<SpatialIndex>('spatialIndex');
+					detectCollisions(colliderPool, count, broadphaseScratch, spatialIndex, resolvePhysicsContact, ecs);
 				});
 		});
 }

@@ -1,3 +1,4 @@
+export type { DiagnosticsFrame } from './frame-diagnostics';
 export { PluginInstallationError } from './plugin-lifetime';
 import ECSpresso from './ecspresso';
 import { SystemBuilder, type ProcessContext, type SystemDetachFn, type SystemLifecycleFn, type SystemProcessFn } from './system-builder';

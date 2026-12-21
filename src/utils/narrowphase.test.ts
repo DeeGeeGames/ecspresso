@@ -548,8 +548,8 @@ describe('detectCollisions', () => {
 		expect(contacts[0]!.b).toBe(2);
 	});
 
-	test('broadphase isolates entries across calls (gen-stamp invalidates stale lookups)', () => {
-		// Reuse one scratch across two calls so the gen-stamp invalidation is
+	test('broadphase isolates entries across calls with stale lookups', () => {
+		// Reuse one scratch across two calls so its stale index check is
 		// the only thing keeping prior-call entries out of the current call.
 		const grid = createGrid(64);
 		const index: SpatialIndex = {
@@ -560,7 +560,7 @@ describe('detectCollisions', () => {
 			queryRadiusInto: () => {},
 			getEntry: (id) => getLiveEntry(grid, id),
 		};
-		const scratch = createBroadphaseScratch<BaseColliderInfo>();
+		const scratch = createBroadphaseScratch();
 
 		const colliders: BaseColliderInfo[] = [
 			makeAABB(1, 0, 0, 'a', ['a'], 10, 10),
@@ -581,7 +581,7 @@ describe('detectCollisions', () => {
 		expect(contacts.length).toBe(1);
 
 		// Second call: only entity 10 is in `colliders2`, but the spatial grid
-		// still surfaces ids 1 and 2 as candidates — the gen stamp must reject
+		// still surfaces ids 1 and 2 as candidates — the stale index check must reject
 		// them.
 		const colliders2: BaseColliderInfo[] = [
 			makeAABB(10, 0, 0, 'a', ['a'], 10, 10),

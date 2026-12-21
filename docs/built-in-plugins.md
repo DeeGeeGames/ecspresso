@@ -2,7 +2,7 @@
 
 | Plugin | Import | Default Phase | Description |
 |--------|--------|---------------|-------------|
-| **Input** | `ecspresso/plugins/input/input` | `preUpdate` | Frame-accurate keyboard/pointer input with action mapping |
+| **Input** | `ecspresso/plugins/input/input` | `preUpdate` | [Frame and fixed-step actions, pointers and virtual controls](input.md) |
 | **Timers** | `ecspresso/plugins/scripting/timers` | `preUpdate` | ECS-native timers as pure data with named slots and caller-owned despawn |
 | **Coroutine** | `ecspresso/plugins/scripting/coroutine` | `update` | Generator-based coroutines for sequenced logic |
 | **State Machine** | `ecspresso/plugins/scripting/state-machine` | `update` | Per-entity finite state machines |
@@ -10,14 +10,15 @@
 | **Physics2D** | `ecspresso/plugins/physics/physics2D` | `fixedUpdate` | ECS-native 2D arcade physics |
 | **Transform** | `ecspresso/plugins/spatial/transform` | `postUpdate` | Hierarchical transform propagation (local/world transforms) |
 | **Bounds** | `ecspresso/plugins/spatial/bounds` | `postUpdate` | Screen bounds enforcement (destroy, clamp, wrap) |
-| **Collision** | `ecspresso/plugins/physics/collision` | `postUpdate` | Layer-based AABB/circle collision detection with events |
+| **Collision** | `ecspresso/plugins/physics/collision` | `postUpdate` | Events and [2D collision queries](collision-queries.md) |
+| **Projectile** | `ecspresso/plugins/combat/projectile` | `update` | [Linear and homing shots with optional swept hits](collision-queries.md#projectiles) |
 | **Spatial Index** | `ecspresso/plugins/spatial/spatial-index` | `fixedUpdate + postUpdate` | Spatial hashing for efficient proximity queries |
 | **Camera** | `ecspresso/plugins/spatial/camera` | `postUpdate` | Camera follow, shake, and bounds |
 | **Particles** | `ecspresso/plugins/rendering/particles` | `update + render` | Pooled particle system with PixiJS ParticleContainer rendering |
 | **Sprite Animation** | `ecspresso/plugins/rendering/sprite-animation` | `update` | Frame-based sprite animation with spritesheet helpers (`spritesheetLoader`, `clipFromSheet`, `animationSetFromSheet`, `clipFromGrid`) for PixiJS atlases |
 | **Audio** | `ecspresso/plugins/audio/audio` | `update` | Howler.js audio integration |
 | **Behavior Tree** | `ecspresso/plugins/ai/behavior-tree` | `update` | Composable priority-driven AI via behavior trees with typed blackboards and bound helpers for app-world leaf callbacks |
-| **Diagnostics** | `ecspresso/plugins/debug/diagnostics` | `render` | Performance monitoring and debug overlay |
+| **Diagnostics** | `ecspresso/plugins/debug/diagnostics` | `render` | [Completed frames and debug overlay](performance.md#measuring-one-complete-update) |
 | **2D Renderer** | `ecspresso/plugins/rendering/renderer2D` | `render` | Automated PixiJS scene graph wiring |
 | **3D Renderer** | `ecspresso/plugins/rendering/renderer3D` | `render` | Automated Three.js scene graph wiring with an optional custom draw |
 
@@ -96,6 +97,12 @@ disabled systems. See [explicit processing order](systems.md#explicit-processing
 
 
 ## Three.js Post-processing
+
+The [Three.js example](https://ecspresso.deegeegames.com/examples/renderer-3d/)
+shows an 8 Hz simulation, interpolated child transforms, an offscreen pass
+and a final canvas output. See its
+[ownership recipe](https://github.com/DeeGeeGames/ecspresso/tree/master/examples/renderer-3d)
+for replacing one view while sharing geometry and textures.
 
 Pass `renderFrame({ renderer, scene, camera, dt })` to `createRenderer3DPlugin`
 to replace its final draw. It runs once in each enabled render phase after
@@ -176,7 +183,12 @@ const tree = defineBehaviorTree('enemy-ai', {
 
 ## Input Plugin
 
-The input plugin provides frame-accurate keyboard, pointer (mouse + touch via PointerEvent), gamepad, and named action mapping. It's a resource-only plugin — input is polled via the `inputState` resource. DOM events are accumulated between frames and snapshotted once per frame; gamepads are polled once per frame via `navigator.getGamepads()`. All systems see consistent state within a frame.
+The input plugin samples keyboard, pointer and gamepad state into
+`inputState`. By default the poll runs once in `preUpdate`. Frame readers
+see the latest sample. For short taps across zero or multiple simulation
+steps, install with `fixed: true` and call `inputControls(input).fixedStep()`
+from each eligible fixed system. See [input](input.md) for physical
+`codes`, independent pointers, virtual sources, player maps and reset.
 
 ```typescript
 import {
@@ -308,7 +320,7 @@ After this wiring, `inputState.pointer.position` reports logical design-space co
 
 ### Suppressing browser defaults
 
-Some keys and pointer buttons trigger browser behaviour that interferes with games — `Tab` moves focus, `Space` scrolls the page, right-click opens a context menu, left-click causes text selection. Pass `preventDefaultKeys` and/or `preventDefaultPointerButtons` to suppress these:
+Some keys and pointer buttons trigger browser behaviour that interferes with games — `Tab` moves focus, `Space` scrolls the page, right-click opens a context menu, left-click causes text selection. Pass `preventDefaultKeys`, `preventDefaultCodes` or `preventDefaultPointerButtons` to suppress these:
 
 ```typescript
 createInputPlugin({
@@ -473,6 +485,9 @@ const world = ECSpresso
 
 ## Collision Plugin
 
+Use [2D collision queries](collision-queries.md) for rays, moving boxes
+and circles, flat-ended beams or overlaps independent of event delivery.
+
 The collision plugin detects overlaps between entities with `aabbCollider` or `circleCollider` components and publishes `collision` events. It's event-only — it never mutates position or velocity. Use it for gameplay hit detection; pair it with the physics2D plugin when you also want impulse response.
 
 Collision pairs are filtered by layer. `defineCollisionLayers` declares the layer graph once and produces typed factory helpers plus a `Layer` type that flows through event subscribers and pair handlers.
@@ -596,7 +611,11 @@ The collision system can be placed in an additional group via `collisionSystemGr
 
 ## Spatial Index Plugin
 
-The spatial index plugin provides a uniform-grid spatial hash that accelerates collision detection and proximity queries. Installing it alongside `createCollisionPlugin()` or `createPhysics2DPlugin()` automatically switches them from O(N²) brute-force to a broadphase + narrowphase pipeline — no other code changes required.
+The spatial index provides a uniform grid for proximity queries and
+broadphase acceleration. Collision and physics2D use the grid when its
+entries match their collider poses and bounds. They fall back to scanning
+pairs when custom ordering, movement or different coordinate spaces make
+the snapshot incompatible. See [spatial index timing](collision-queries.md#spatial-index-timing).
 
 ```typescript
 import { createSpatialIndexPlugin } from 'ecspresso/plugins/spatial/spatial-index';
@@ -617,9 +636,9 @@ const inRect = si.queryRect(minX, minY, maxX, maxY);
 Options:
 
 - `cellSize` (default `64`) — roughly 1–2× the size of a typical collider. Too small wastes memory on empty cells; too large collapses the broadphase back toward brute force.
-- `phases` (default `['fixedUpdate', 'postUpdate']`) — when to rebuild the grid. `fixedUpdate` is required for physics2D; `postUpdate` is required for the collision plugin's default phase. Limit to one phase if you only use one plugin.
-- `priority` (default `2000`) — runs before collision detection (priority `0`) so each consumer sees a freshly rebuilt grid.
+- `phases` defaults to both `fixedUpdate` (local transforms) and `postUpdate` (world transforms). Each scheduled rebuild replaces the previous snapshot, even if empty.
+- `priority` overrides both defaults. Fixed rebuilds run at 950 after integration and before resolution. Post-update rebuilds run at 400 after propagation. Use per-phase `ordering` when changing the surrounding schedule.
 
 Steady-state rebuilds allocate zero `SpatialEntry` objects and zero cell buckets — both are pooled in place across frames. Rebuild cost is proportional to the number of colliders, not the world size.
 
-Besides accelerating collision, the `spatialIndex` resource exposes `queryRect`, `queryRadius`, and the out-parameter variants `queryRectInto` / `queryRadiusInto` (write into a caller-owned `Set<number>`, zero allocations per call) for game-logic proximity checks.
+Besides accelerating collision, the `spatialIndex` resource exposes `queryRect`, `queryRadius`, and the out-parameter variants `queryRectInto` / `queryRadiusInto` (append to a caller-owned `number[]`, so clear it before reuse) for game-logic proximity checks.

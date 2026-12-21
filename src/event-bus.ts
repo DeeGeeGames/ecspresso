@@ -1,3 +1,5 @@
+import { frameCounts, type FrameWork } from './frame-diagnostics';
+
 interface EventHandler<T> {
 	callback: (data: T) => void;
 	once: boolean;
@@ -6,6 +8,9 @@ interface EventHandler<T> {
 
 export default
 class EventBus<EventTypes> {
+	/** @internal Set only during a measured update. */
+	[frameCounts]?: FrameWork['counts'];
+
 	private handlers: Map<keyof EventTypes, Array<EventHandler<any>>> = new Map();
 	private readonly dirtyEvents: Set<keyof EventTypes> = new Set();
 	private publishDepth = 0;
@@ -125,6 +130,7 @@ class EventBus<EventTypes> {
 	): void;
 	publish<E extends keyof EventTypes>(eventType: E, data?: EventTypes[E]): void {
 		if (this.closed) return;
+		if (this[frameCounts]) this[frameCounts].publications++;
 
 		const handlers = this.handlers.get(eventType);
 		if (!handlers || handlers.length === 0) return;
@@ -138,6 +144,7 @@ class EventBus<EventTypes> {
 				if (handler.once) {
 					this.removeHandler(eventType, handler);
 				}
+				if (this[frameCounts]) this[frameCounts].handlers++;
 				handler.callback(data as EventTypes[E]);
 			}
 		} finally {

@@ -107,6 +107,14 @@ renderer resources with their owner. Verify a moving entity, camera changes,
 resize and removal in the rendered frame. For older packages inspect the
 existing adapter before considering an upgrade.
 
+Keep the last two simulation poses separate from the display. Interpolate
+the local display pose using `interpolationAlpha` in post-update before
+`transform3DSystems.propagate`. Reset both samples on teleport and resume.
+Keep a stable group for replacing content and a separate component for
+owned assets. Preserve the renderer's detach callback and release shared
+assets only after their last user. See the
+[Three.js example](https://github.com/DeeGeeGames/ecspresso/tree/master/examples/renderer-3d).
+
 ## Simulation clocks
 
 Identify which clock drives each state change. A frame can run zero or
@@ -124,3 +132,19 @@ Disabled gameplay groups do not stop the world counter.
 Reproduce with two half steps followed by a multi-step frame. Check the
 counter delta and the gameplay state independently. Repeat across
 [pause and resume](recipes.md#pause-consistency) and check effect expiry.
+
+## One domain step
+
+Keep an ordered array in a resource when one operation owns the collection
+and its members always advance together. Call that operation directly in
+a headless check and from a single fixed system in the application. Give
+optional displays independent entities. Removing a display should leave the
+next simulation step intact. Use separate systems for independent gates,
+queries or phases. Share phase defaults with `systemScope` and order
+same-phase consumers with `.after(producerRef)`.
+
+Compare every step, including intermediate deliveries during catch-up.
+An immediate spawn can enter a later query in the same step. A queued spawn
+appears after playback, potentially before another step in the same frame.
+Event handlers run synchronously. See the
+[conveyor example](https://github.com/DeeGeeGames/ecspresso/tree/master/examples/conveyor).

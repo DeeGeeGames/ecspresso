@@ -447,3 +447,57 @@ const unsubscribe = world.onPostUpdate(({ ecs, dt }) => {
 
 unsubscribe();
 ```
+
+## Keeping a domain step in one place
+
+Run `bun examples/conveyor/direct.ts` from the repository root. The
+[conveyor](https://github.com/DeeGeeGames/ecspresso/blob/master/examples/conveyor/conveyor.ts) accepts a parcel, advances
+the belt and counts deliveries in one function. A stopped belt returns
+before accepting anything. The first parcel moves on its first step and
+reaches position three on step three. At eight steps per second the example
+feeds two half steps and a three-step frame. It checks all four intermediate
+states against direct calls, including deliveries A then B, even after
+removing the display. Disabling the gameplay group skips a cycle of the
+script while the world clock advances. Enabling it resumes on a world step.
+
+Keep an ordered collection as ordinary data in a resource when a single
+operation owns its invariants. An application can then call the same function
+in a headless runner and in one system. This avoids rebuilding arrays from
+queries, reconciling replacements and repeating the order of operations in
+a second schedule. Add entities for views with separate lifetimes or objects
+other queries must find. Add systems for independent gates or phases. Here
+`systemScope` gives both systems the fixed phase and `.after(advanceBelt)`
+puts the optional display after the simulation even if priorities change.
+
+A synchronous event can run a handler before the publisher returns.
+An immediate spawn can appear in a later system's query that step.
+A command-buffer spawn becomes visible after that step's playback, including
+to the next step of the same frame. These boundaries matter when splitting
+a function across systems.
+
+The example warms each path and times 100,000 steps without initialization,
+rendering or comparison work. It reports direct calls, scheduled steps with
+an empty display query and scheduled steps with a display write. Compare
+the full paths across repeated runs. Their difference includes scheduling,
+resource injection, queries, change tracking and runtime noise.
+
+## Replaying the conveyor
+
+Run `bun examples/conveyor/replay.ts`. The example validates version 1,
+the seed and every input before starting a fresh world. It resets the
+injected lane generator and uses `completedFixedSteps` inside the fixed
+system to read inputs 0, 1, 2 and 3. The last three share one outer
+`currentTick` in the grouped run. A schedule that asks for twelve steps
+at once reports eight completed. Each run awaits disposal even on failure.
+
+The single-step and grouped traces agree. Increasing only the second
+advance prints `First difference` at index 1 with seed 42. A should be
+at position two but has already been delivered. Both runs finish with
+deliveries A and B. Sampling only at frame boundaries would miss this.
+
+The comparison captures parcel IDs, positions, lanes and ordered deliveries
+immediately after the domain operation, before command playback. It excludes
+ECS handles, the display, pending commands and the generator's internal
+state. Extend that projection when comparing other effects. External input,
+randomness, frame callbacks or asynchronous work that changes simulation
+state must also be controlled for a reproducible replay.

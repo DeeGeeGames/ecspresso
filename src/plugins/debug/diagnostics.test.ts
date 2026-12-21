@@ -276,3 +276,100 @@ test('reused diagnostics plugin isolates resources and frame history', async () 
 	await a.dispose();
 	await b.dispose();
 });
+
+test('completed frames aggregate catch-up work, including final playback and filtered marks', async () => {
+	const world = ECSpresso.create()
+		.withComponentTypes<TestComponents>()
+		.withEventTypes<{ moved: void; unheard: void }>()
+		.withScreens(screens => screens.add('game', { initialState: () => ({}) }))
+		.withFixedTimestep(1 / 8)
+		.disableChangeTracking()
+		.build();
+	world.addSystem('move').inGroup('play').inPhase('fixedUpdate')
+		.addQuery('items', { with: ['position', 'health'], mutates: ['position', 'health'] })
+		.setProcess(({ ecs }) => {
+			ecs.eventBus.publish('moved');
+			ecs.eventBus.publish('unheard');
+		});
+	world.addSystem('observe').addQuery('changed', { with: ['position'], changed: ['position'] })
+		.setProcess(() => {});
+	world.eventBus.subscribe('moved', () => {});
+	world.eventBus.once('moved', () => {});
+	await world.initialize();
+	await world.setScreen('game', {});
+	world.spawn({ position: { x: 0, y: 0 }, health: { current: 1 } });
+	const obsolete = world.spawn({});
+	world.addSystem('last').inPhase('render').setProcess(({ ecs }) => {
+		ecs.commands.removeEntity(obsolete.id);
+		ecs.commands.spawn({});
+	});
+	world.enableDiagnostics(true);
+	world.update(3 / 8);
+	const first = world.diagnosticsFrame;
+	expect(first).toMatchObject({
+		tick: 1, screen: 'game', fixedSteps: 3, remainingTime: 0, discardedTime: 0,
+		queries: 4, rows: 4, changeMarks: 3, publications: 6, handlers: 4,
+		created: 1, removed: 1, entityCount: 2,
+	});
+	expect(first?.systems[0]).toMatchObject({ label: 'move', phase: 'fixedUpdate', groups: ['play'], calls: 3 });
+	expect(first?.systems.at(-1)?.label).toBe('last');
+	expect(first?.systems[0]?.totalMs).toBeGreaterThanOrEqual(world.systemTimings.get('move') ?? Infinity);
+	world.update(1 / 16);
+	expect(world.diagnosticsFrame).toMatchObject({ fixedSteps: 0, remainingTime: 1 / 16, removed: 0 });
+	expect(world.diagnosticsFrame?.systems.map(item => item.label)).toEqual(['last']);
+	world.disableSystemGroup('play');
+	world.update(5 / 4);
+	expect(world.diagnosticsFrame).toMatchObject({
+		disabledGroups: ['play'], fixedSteps: 8, remainingTime: 0, discardedTime: 5 / 16,
+		changeMarks: 0, rows: 0, publications: 0, handlers: 0,
+	});
+	expect(first?.systems[0]?.calls).toBe(3);
+	expect(first?.entityCount).toBe(2);
+	await world.dispose();
+	expect(world.diagnosticsFrame).toBeNull();
+});
+
+test('failed frames do not publish or leak counts across reset or worlds', async () => {
+	const a = ECSpresso.create().withFixedTimestep(1 / 8).build();
+	const b = ECSpresso.create().build();
+	a.enableDiagnostics(true);
+	a.update(0);
+	const complete = a.diagnosticsFrame;
+	a.addSystem('fail').inPhase('render').setProcess(() => {
+		a.spawn({});
+		throw new Error('failed draw');
+	});
+	expect(() => a.update(1 / 8)).toThrow('failed draw');
+	expect(a.diagnosticsFrame).toBe(complete);
+	a.removeSystem('fail');
+	a.update(0);
+	expect(a.diagnosticsFrame).toMatchObject({ created: 0, fixedSteps: 0 });
+	a.enableDiagnostics(false);
+	a.update(3 / 8);
+	expect(a.diagnosticsFrame).toBeNull();
+	a.enableDiagnostics(true);
+	a.update(1 / 8);
+	expect(a.diagnosticsFrame?.fixedSteps).toBe(1);
+	b.update(0);
+	expect(b.diagnosticsFrame).toBeNull();
+	await Promise.all([a.dispose(), b.dispose()]);
+});
+
+test('collection follows resource replacement and reports the phase that actually ran', async () => {
+	const world = ECSpresso.create().withPlugin(createDiagnosticsPlugin()).withFixedTimestep(1 / 8).build();
+	world.addSystem('reschedule').inPhase('preUpdate').setProcess(({ ecs }) => {
+		ecs.updateSystemPhase('move', 'render');
+	});
+	world.addSystem('move').inPhase('fixedUpdate').setProcess(() => {});
+	await world.initialize();
+	const original = world.getResource('diagnostics');
+	world.updateResource('diagnostics', data => ({ ...data }));
+	world.spawn({});
+	world.update(3 / 8);
+	expect(world.getResource('diagnostics').entityCount).toBe(1);
+	expect(original.entityCount).toBe(0);
+	expect(world.diagnosticsFrame?.systems.find(s => s.label === 'move')).toMatchObject({ phase: 'fixedUpdate', calls: 3 });
+	world.update(0);
+	expect(world.diagnosticsFrame?.systems.find(s => s.label === 'move')).toMatchObject({ phase: 'render', calls: 1 });
+	await world.dispose();
+});

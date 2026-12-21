@@ -578,17 +578,17 @@ export function createRenderer3DPlugin<G extends string = 'renderer3d'>(
 				.addQuery('meshes', {
 					with: ['mesh', 'worldTransform3D', 'visible3d'],
 					mutates: ['mesh'],
-					changed: ['worldTransform3D'],
+					changed: ['worldTransform3D', 'mesh', 'visible3d'],
 				})
 				.addQuery('groups', {
 					with: ['group', 'worldTransform3D', 'visible3d'],
 					mutates: ['group'],
-					changed: ['worldTransform3D'],
+					changed: ['worldTransform3D', 'group', 'visible3d'],
 				})
 				.addQuery('objects', {
 					with: ['object3d', 'worldTransform3D', 'visible3d'],
 					mutates: ['object3d'],
-					changed: ['worldTransform3D'],
+					changed: ['worldTransform3D', 'object3d', 'visible3d'],
 				})
 				.setProcess(({ queries }) => {
 					const pos = tmpPos;
@@ -636,46 +636,38 @@ export function createRenderer3DPlugin<G extends string = 'renderer3d'>(
 
 					// Helper to add a Three.js object to the scene.
 					// Disable Three.js's per-frame matrix bookkeeping for managed objects:
-					// the sync system writes obj.matrix and obj.matrixWorld manually only when
-					// worldTransform3D actually changes, skipping the work for static frames.
+					// sync recomposes the matrices on transform, visibility or object changes.
 					function addToScene(entityId: number, obj: Object3D): void {
 						obj.matrixAutoUpdate = false;
 						obj.matrixWorldAutoUpdate = false;
 						entityToThreeObject.set(entityId, obj);
-						scene.add(obj);
+						if (obj.parent !== scene) scene.add(obj);
 					}
 
-					ecs.addReactiveQuery('renderer3d-meshes', {
-						with: ['mesh'],
-						onEnter: ({ entity }) => {
-							addToScene(entity.id, entity.components.mesh);
-						},
-						onExit: ({ entityId }) => {
-							entityToThreeObject.delete(entityId);
-						},
-					});
+					for (const [key, query] of [
+						['mesh', 'renderer3d-meshes'],
+						['group', 'renderer3d-groups'],
+						['object3d', 'renderer3d-objects'],
+					] as const) {
+						// A replacement keeps membership and does not trigger onEnter.
+						ecs.onComponentAdded(key, ({ entity, value }) => addToScene(entity.id, value));
+						ecs.addReactiveQuery(query, {
+							with: [key],
+							onEnter: ({ entity }) => {
+								const object = entity.components[key];
+								if (entityToThreeObject.get(entity.id) === object) return;
+								// Initial matches can predate async scene setup. A late
+								// install may already have consumed their spawn marks.
+								addToScene(entity.id, object);
+								ecs.markChanged(entity.id, key);
+							},
+							onExit: ({ entityId }) => {
+								entityToThreeObject.delete(entityId);
+							},
+						});
+					}
 
-					ecs.addReactiveQuery('renderer3d-groups', {
-						with: ['group'],
-						onEnter: ({ entity }) => {
-							addToScene(entity.id, entity.components.group);
-						},
-						onExit: ({ entityId }) => {
-							entityToThreeObject.delete(entityId);
-						},
-					});
-
-					ecs.addReactiveQuery('renderer3d-objects', {
-						with: ['object3d'],
-						onEnter: ({ entity }) => {
-							addToScene(entity.id, entity.components.object3d);
-						},
-						onExit: ({ entityId }) => {
-							entityToThreeObject.delete(entityId);
-						},
-					});
-
-						// Resize handler
+					// Resize handler
 					const resizeHandler = () => {
 						const w = threeRenderer.domElement.parentElement?.clientWidth ?? window.innerWidth;
 						const h = threeRenderer.domElement.parentElement?.clientHeight ?? window.innerHeight;

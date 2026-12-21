@@ -15,9 +15,10 @@ import {
 import {
 	createSpatialIndexPlugin,
 } from './spatial-index';
-import { createTransformPlugin, createTransform } from './transform';
+import { createTransformPlugin, createTransform, transformSystems } from './transform';
 import {
 	createCollisionPlugin,
+	collisionSystems,
 	createAABBCollider,
 	createCircleCollider,
 	createCollisionLayer,
@@ -788,4 +789,125 @@ test('one spatial plugin keeps alternating worlds independent', async () => {
 	b.update(0.016);
 	expect(indexB.queryRadius(500, 500, 10)).toEqual([entityB.id]);
 	await b.dispose();
+});
+
+describe('2D rebuild and contact parity', () => {
+	const dt = 1 / 60;
+	const layers = defineCollisionLayers({ body: ['body'] });
+
+	function crossBoundary(indexed: boolean, reverse: boolean) {
+		const builder = ECSpresso.create().withFixedTimestep(dt)
+			.withPlugin(createTransformPlugin())
+			.withPlugin(createPhysics2DPlugin({ layers }));
+		if (indexed) builder.withPlugin(createSpatialIndexPlugin());
+		const world = builder.build();
+		function wall() {
+			return world.spawn({
+				...createTransform(66, 0), ...createRigidBody('static'),
+				...createAABBCollider(2, 2), ...layers.body(),
+			});
+		}
+		function actor() {
+			return world.spawn({
+				...createTransform(62, 0), ...createRigidBody('dynamic', { restitution: 0 }),
+				velocity: { x: 180, y: 0 }, ...createAABBCollider(2, 2), ...layers.body(),
+			});
+		}
+		const obstacle = reverse ? undefined : wall();
+		const moving = actor();
+		const fixed = obstacle ?? wall();
+		const pairs: number[][] = [];
+		world.eventBus.subscribe('physicsCollision', ({ entityA, entityB }) => {
+			pairs.push([entityA, entityB].sort());
+		});
+		world.update(dt / 2);
+		expect(moving.components.localTransform.x).toBe(62);
+		world.update(dt * 1.5);
+		expect(pairs).toEqual([[fixed.id, moving.id].sort()]);
+		expect(moving.components.localTransform.x).toBe(64);
+		return { pairs, x: moving.components.localTransform.x, wall: fixed.components.localTransform.x };
+	}
+
+	test('integration crosses a cell before resolution in either insertion order', () => {
+		for (const reverse of [false, true]) {
+			expect(crossBoundary(true, reverse)).toEqual(crossBoundary(false, reverse));
+		}
+	});
+
+	test('solver corrections can push either body into a new cell before the next pair', () => {
+		for (const actorFirst of [false, true]) {
+			const world = ECSpresso.create().withFixedTimestep(dt)
+				.withPlugin(createTransformPlugin())
+				.withPlugin(createPhysics2DPlugin({ layers }))
+				.withPlugin(createSpatialIndexPlugin({ cellSize: 4 })).build();
+			function box(x: number, type: 'dynamic' | 'static') {
+				return world.spawn({ ...createTransform(x, 0), ...createRigidBody(type), ...createAABBCollider(2, 2), ...layers.body() });
+			}
+			const first = actorFirst ? box(2.5, 'dynamic') : undefined;
+			const left = box(1.5, 'static');
+			const right = box(5.25, 'static');
+			const moving = first ?? box(2.5, 'dynamic');
+			const pairs: number[][] = [];
+			world.eventBus.subscribe('physicsCollision', ({ entityA, entityB }) => pairs.push([entityA, entityB].sort()));
+			world.update(dt);
+			expect(pairs).toEqual([[left.id, moving.id].sort(), [right.id, moving.id].sort()]);
+			expect(moving.components.localTransform.x).toBe(3.25);
+		}
+	});
+
+	function childPairs(indexed: boolean) {
+		const builder = ECSpresso.create().withFixedTimestep(dt)
+			.withPlugin(createTransformPlugin({ phase: 'fixedUpdate' }))
+			.withPlugin(createCollisionPlugin({ layers, phase: 'fixedUpdate' }));
+		if (indexed) builder.withPlugin(createSpatialIndexPlugin({
+			cellSize: 16, phases: ['fixedUpdate'],
+			ordering: { fixedUpdate: { after: [transformSystems.propagate], before: [collisionSystems.detect] } },
+		}));
+		const world = builder.build();
+		const parent = world.spawn(createTransform(100, 0));
+		const other = world.spawn(createTransform(110, 0));
+		const a = world.spawnChild(parent.id, { ...createTransform(10, 0), ...createAABBCollider(2, 2), ...layers.body() });
+		const b = world.spawnChild(other.id, { ...createTransform(0, 0), ...createAABBCollider(2, 2), ...layers.body() });
+		const pairs: number[][] = [];
+		world.eventBus.subscribe('collision', ({ entityA, entityB }) => pairs.push([entityA, entityB].sort()));
+		world.update(dt);
+		expect(a.components.worldTransform.x).toBe(110);
+		parent.components.localTransform.rotation = Math.PI / 2;
+		world.update(dt);
+		other.components.localTransform.x = 100;
+		other.components.localTransform.y = 10;
+		world.update(dt * 2);
+		expect(pairs).toEqual(Array(3).fill([a.id, b.id].sort()));
+		return pairs;
+	}
+
+	test('fixed world-space detection is independent of local-space indexing', () => {
+		expect(childPairs(true)).toEqual(childPairs(false));
+	});
+
+	test('post rebuild sees writes after the fixed rebuild, including zero-step frames', () => {
+		const world = ECSpresso.create().withFixedTimestep(dt).withPlugin(createTransformPlugin())
+			.withPlugin(createSpatialIndexPlugin()).build();
+		const item = world.spawn({ ...createTransform(0, 0), ...createCircleCollider(1) });
+		world.addSystem('move').inPhase('update').setProcess(() => { item.components.localTransform.x += 100; });
+		const index = world.getResource('spatialIndex');
+		world.update(dt);
+		expect(index.queryRadius(100, 0, 1)).toEqual([item.id]);
+		world.update(0);
+		expect(index.queryRadius(200, 0, 1)).toEqual([item.id]);
+	});
+
+	test('empty scheduled rebuilds invalidate the last collider', () => {
+		for (const phases of [['fixedUpdate'], ['postUpdate'], undefined] as const) {
+			const world = ECSpresso.create().withFixedTimestep(dt).withPlugin(createTransformPlugin())
+				.withPlugin(createSpatialIndexPlugin({ phases })).build();
+			const item = world.spawn({ ...createTransform(0, 0), ...createCircleCollider(1) });
+			const index = world.getResource('spatialIndex');
+			world.update(dt);
+			expect(index.queryRadius(0, 0, 1)).toEqual([item.id]);
+			world.removeEntity(item.id);
+			world.update(dt);
+			expect(index.queryRadius(0, 0, 1)).toEqual([]);
+		}
+	});
 });
