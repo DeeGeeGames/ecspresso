@@ -15,6 +15,9 @@
 
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions, type Vector2D } from 'ecspresso';
 
+import { createStepBuffer, type FixedInput } from './fixed-input';
+export type { FixedInput, InputTransition } from './fixed-input';
+
 // ==================== Public Types ====================
 
 // Key codes per the UI Events spec (KeyboardEvent.key values)
@@ -220,7 +223,9 @@ export interface PointerTransition {
 	readonly button: number;
 }
 
-export interface InputControls {
+export interface InputControls<A extends string = string> {
+	/** Call from eligible fixedUpdate systems. Requires fixed: true at installation. */
+	fixedStep(player?: string): FixedInput<A>;
 	/** Active contacts at the last poll. */
 	readonly contacts: ReadonlyMap<number, PointerContact>;
 	/** Event-time coordinates of each button change at the last poll. */
@@ -233,14 +238,14 @@ export interface InputControls {
 const controlsKey = Symbol('inputControls');
 
 /** Get the controls supplied by createInputPlugin for this installation. */
-export function inputControls<A extends string>(input: InputState<A>): InputControls {
+export function inputControls<A extends string>(input: InputState<A>): InputControls<A> {
 	const controls = input[controlsKey];
 	if (!controls) throw new Error('Expected inputState from createInputPlugin');
 	return controls;
 }
 
 export interface InputState<A extends string = string> {
-	readonly [controlsKey]?: InputControls;
+	readonly [controlsKey]?: InputControls<A>;
 	readonly keyboard: KeyboardState;
 	readonly pointer: PointerState;
 	/** Always length 4 (standard web gamepad slot count). Disconnected slots return `connected: false`. */
@@ -316,6 +321,8 @@ export const inputSystems = Object.freeze({
 });
 
 export interface InputPluginOptions<A extends string = string, G extends string = 'input'> extends BasePluginOptions<G>, SystemOrderingOptions {
+	/** Retain up to 256 transitions per map between eligible fixed steps. */
+	fixed?: boolean;
 	/** Initial unified action map. */
 	actions?: ActionMap<A>;
 	/** Initial per-player action maps, keyed by player id. */
@@ -374,11 +381,11 @@ export function gamepadAxisOn(pad: number, axis: number, direction: 1 | -1, thre
 interface RawKeyPointerState {
 	keysDown: Set<string>;
 	keyByCode: Map<string, string>;
-	keysPressed: string[];
-	keysReleased: string[];
+	keysPressed: Set<string>;
+	keysReleased: Set<string>;
 	pointerButtonsDown: Set<number>;
-	pointerButtonsPressed: number[];
-	pointerButtonsReleased: number[];
+	pointerButtonsPressed: Set<number>;
+	pointerButtonsReleased: Set<number>;
 	pointerX: number;
 	pointerY: number;
 	lastPointerX: number;
@@ -417,7 +424,8 @@ interface PadRuntime {
 }
 
 /** Two ping-ponged Sets backing an ActionState. Each frame we swap `active` ↔ `prev`, clear the new `active`, and refill. */
-interface ActionSlot {
+interface ActionSlot<A extends string> {
+	buffer?: ReturnType<typeof createStepBuffer<A>>;
 	active: Set<string>;
 	prev: Set<string>;
 }
@@ -433,11 +441,11 @@ function createRawKeyPointerState(): RawKeyPointerState {
 	return {
 		keysDown: new Set(),
 		keyByCode: new Map(),
-		keysPressed: [],
-		keysReleased: [],
+		keysPressed: new Set(),
+		keysReleased: new Set(),
 		pointerButtonsDown: new Set(),
-		pointerButtonsPressed: [],
-		pointerButtonsReleased: [],
+		pointerButtonsPressed: new Set(),
+		pointerButtonsReleased: new Set(),
 		pointerX: 0,
 		pointerY: 0,
 		lastPointerX: 0,
@@ -475,8 +483,8 @@ function createPadRuntime(): PadRuntime {
 	};
 }
 
-function createActionSlot(): ActionSlot {
-	return { active: new Set(), prev: new Set() };
+function createActionSlot<A extends string>(fixed?: boolean): ActionSlot<A> {
+	return { active: new Set(), prev: new Set(), buffer: fixed ? createStepBuffer<A>() : undefined };
 }
 
 function refillSet<T>(dest: Set<T>, source: Iterable<T>): void {
@@ -497,10 +505,10 @@ function updateFrameStateFromRaw(frame: FrameState, raw: RawKeyPointerState): vo
 	frame.pointerX = raw.pointerX;
 	frame.pointerY = raw.pointerY;
 
-	raw.keysPressed.length = 0;
-	raw.keysReleased.length = 0;
-	raw.pointerButtonsPressed.length = 0;
-	raw.pointerButtonsReleased.length = 0;
+	raw.keysPressed.clear();
+	raw.keysReleased.clear();
+	raw.pointerButtonsPressed.clear();
+	raw.pointerButtonsReleased.clear();
 	raw.lastPointerX = raw.pointerX;
 	raw.lastPointerY = raw.pointerY;
 	raw.pointerMoved = false;
@@ -602,14 +610,12 @@ function pollGamepadsInto(pads: PadRuntime[], pollFn: () => ReadonlyArray<Gamepa
 
 function isBindingActive(
 	binding: ActionBinding,
-	keysDown: ReadonlySet<string>,
-	keyByCode: ReadonlyMap<string, string>,
-	pointerButtonsDown: ReadonlySet<number>,
+	raw: RawKeyPointerState,
 	pads: ReadonlyArray<PadRuntime>,
 ): boolean {
-	if (binding.codes?.some((code) => keyByCode.has(code))) return true;
-	if (binding.keys?.some((k) => keysDown.has(k))) return true;
-	if (binding.pointerButtons?.some((b) => pointerButtonsDown.has(b))) return true;
+	if (binding.codes?.some((code) => raw.keyByCode.has(code))) return true;
+	if (binding.keys?.some((k) => raw.keysDown.has(k))) return true;
+	if (binding.pointerButtons?.some((b) => raw.pointerButtonsDown.has(b))) return true;
 	if (binding.gamepadButtons?.some(({ pad, button }) => pads[pad]?.buttonsDown.has(button) ?? false)) return true;
 	if (binding.gamepadAxes?.some(({ pad, axis, direction, threshold = DEFAULT_AXIS_THRESHOLD }) => {
 		const value = pads[pad]?.axes[axis] ?? 0;
@@ -622,12 +628,10 @@ function isBindingActive(
  * Recompute the slot's `active` set in place from `map` against current input sources.
  * Rotates `active` ↔ `prev` (reusing Set instances) so edge detection works with no allocations.
  */
-function advanceActionSlot(
-	slot: ActionSlot,
-	map: ActionMap,
-	keysDown: ReadonlySet<string>,
-	keyByCode: ReadonlyMap<string, string>,
-	pointerButtonsDown: ReadonlySet<number>,
+function advanceActionSlot<A extends string>(
+	slot: ActionSlot<A>,
+	map: ActionMap<A>,
+	raw: RawKeyPointerState,
 	pads: ReadonlyArray<PadRuntime>,
 ): void {
 	const nextActive = slot.prev;
@@ -635,12 +639,15 @@ function advanceActionSlot(
 	slot.active = nextActive;
 	nextActive.clear();
 
-	for (const [name, binding] of Object.entries(map)) {
-		if (isBindingActive(binding, keysDown, keyByCode, pointerButtonsDown, pads)) nextActive.add(name);
+	for (const name in map) {
+		if (!Object.hasOwn(map, name)) continue;
+		const held = isBindingActive(map[name], raw, pads);
+		if (held) nextActive.add(name);
+		slot.buffer?.observe(name, held);
 	}
 }
 
-function makeActionState<A extends string>(slot: ActionSlot): ActionState<A> {
+function makeActionState<A extends string>(slot: ActionSlot<A>): ActionState<A> {
 	return {
 		isActive: (action) => slot.active.has(action),
 		justActivated: (action) => slot.active.has(action) && !slot.prev.has(action),
@@ -740,8 +747,8 @@ export function createInputPlugin<A extends string = string, G extends string = 
 			const pendingPointers: PointerTransition[] = [];
 			const pointerTransitions: PointerTransition[] = [];
 			const pads: PadRuntime[] = Array.from({ length: PAD_COUNT }, createPadRuntime);
-			const unifiedSlot = createActionSlot();
-			const playerSlots = new Map<string, ActionSlot>();
+			const unifiedSlot = createActionSlot<A>(options?.fixed);
+			const playerSlots = new Map<string, ActionSlot<A>>();
 			const playerHandles = new Map<string, PlayerInput<A>>();
 			const cleanupFns: Array<() => void> = [];
 
@@ -784,12 +791,40 @@ export function createInputPlugin<A extends string = string, G extends string = 
 
 			const unifiedActions = makeActionState<A>(unifiedSlot);
 
-			function ensurePlayerSlot(id: string): ActionSlot {
+			function ensurePlayerSlot(id: string): ActionSlot<A> {
 				const existing = playerSlots.get(id);
 				if (existing) return existing;
-				const slot = createActionSlot();
+				const slot = createActionSlot<A>(options?.fixed);
 				playerSlots.set(id, slot);
 				return slot;
+			}
+
+			function observeMap(slot: ActionSlot<A>, map: ActionMap<A>, cancelled = false, rebase = false) {
+				if (!slot.buffer) return;
+				if (rebase) slot.buffer.reset();
+				for (const name in map) {
+					if (!Object.hasOwn(map, name)) continue;
+					slot.buffer.observe(name, isBindingActive(map[name], raw, pads), cancelled, rebase);
+				}
+			}
+
+			function observeChanges(pointer?: PointerTransition) {
+				if (!unifiedSlot.buffer) return;
+				const cancelled = pointer?.type === 'cancel';
+				if (pointer) unifiedSlot.buffer.record(pointer);
+				observeMap(unifiedSlot, currentUnifiedMap, cancelled);
+				for (const [id, map] of playerMaps) {
+					const slot = ensurePlayerSlot(id);
+					if (pointer) slot.buffer?.record(pointer);
+					observeMap(slot, map, cancelled);
+				}
+			}
+
+			function fixedStep(id?: string) {
+				const slot = id === undefined ? unifiedSlot : playerSlots.get(id);
+				if (!slot) throw new Error(`Unknown player '${id}'`);
+				if (!slot.buffer) throw new Error('Enable fixed: true in createInputPlugin before reading fixed input');
+				return slot.buffer.read(world.completedFixedSteps);
 			}
 
 			function createPlayerHandle(id: string): PlayerInput<A> {
@@ -799,6 +834,7 @@ export function createInputPlugin<A extends string = string, G extends string = 
 					setActionMap: (map) => {
 						if (!playerMaps.has(id)) throw new Error(`Player '${id}' was removed`);
 						playerMaps.set(id, { ...map });
+						observeMap(slot, map, false, true);
 					},
 					getActionMap: () => {
 						const map = playerMaps.get(id);
@@ -825,22 +861,25 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				Object.assign(frame, createFrameState());
 				position.x = position.y = delta.x = delta.y = 0;
 				for (const pad of pads) Object.assign(pad, createPadRuntime());
+				unifiedSlot.buffer?.reset();
 				unifiedSlot.active.clear();
 				unifiedSlot.prev.clear();
 				for (const slot of playerSlots.values()) {
+					slot.buffer?.reset();
 					slot.active.clear();
 					slot.prev.clear();
 				}
 			}
 
 			const inputState: InputState<A> = {
-				[controlsKey]: { reset, contacts, pointerTransitions },
+				[controlsKey]: { reset, contacts, pointerTransitions, fixedStep },
 				keyboard,
 				pointer,
 				gamepads: gamepadStates,
 				actions: unifiedActions,
 				setActionMap(newMap) {
 					currentUnifiedMap = { ...newMap };
+					observeMap(unifiedSlot, currentUnifiedMap, false, true);
 				},
 				getActionMap() {
 					return { ...currentUnifiedMap };
@@ -848,10 +887,12 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				definePlayer(id, map) {
 					playerMaps.set(id, { ...map });
 					if (!playerHandles.has(id)) playerHandles.set(id, createPlayerHandle(id));
+					observeMap(ensurePlayerSlot(id), map, false, true);
 				},
 				removePlayer(id) {
 					const existed = playerMaps.delete(id);
 					playerHandles.delete(id);
+					playerSlots.get(id)?.buffer?.reset();
 					playerSlots.delete(id);
 					return existed;
 				},
@@ -874,7 +915,8 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				if (event.repeat || raw.keyByCode.has(id)) return;
 				raw.keyByCode.set(id, event.key);
 				raw.keysDown.add(event.key);
-				raw.keysPressed.push(event.key);
+				raw.keysPressed.add(event.key);
+				observeChanges();
 			}
 
 			function onKeyUp(event: KeyboardEvent) {
@@ -885,9 +927,15 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				if (key === undefined) return;
 				raw.keyByCode.delete(id);
 				// ShiftLeft and ShiftRight can hold the same logical key.
-				for (const held of raw.keyByCode.values()) if (held === key) return;
+				for (const held of raw.keyByCode.values()) {
+					if (held === key) {
+						observeChanges();
+						return;
+					}
+				}
 				raw.keysDown.delete(key);
-				raw.keysReleased.push(key);
+				raw.keysReleased.add(key);
+				observeChanges();
 			}
 
 			function updatePosition(event: PointerEvent) {
@@ -902,7 +950,9 @@ export function createInputPlugin<A extends string = string, G extends string = 
 			function recordPointer(contact: PointerContact, button: number, type: PointerTransition['type']) {
 				const { pointerId, pointerType, position } = contact;
 				if (pendingPointers.length === MAX_POINTER_TRANSITIONS) pendingPointers.shift();
-				pendingPointers.push({ type, pointerId, pointerType, position, button });
+				const transition = { type, pointerId, pointerType, position, button };
+				pendingPointers.push(transition);
+				observeChanges(transition);
 			}
 
 			function onPointerDown(event: PointerEvent) {
@@ -920,7 +970,7 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				heldContacts.set(pointerId, contact);
 				if (!raw.pointerButtonsDown.has(button)) {
 					raw.pointerButtonsDown.add(button);
-					raw.pointerButtonsPressed.push(button);
+					raw.pointerButtonsPressed.add(button);
 				}
 				recordPointer(contact, button, 'down');
 
@@ -963,10 +1013,11 @@ export function createInputPlugin<A extends string = string, G extends string = 
 				}
 				for (const button of held.buttons) {
 					if (!cancelled && button !== event.button) continue;
+					if (!buttonHeld(button)) {
+						raw.pointerButtonsDown.delete(button);
+						raw.pointerButtonsReleased.add(button);
+					}
 					recordPointer(contact, button, cancelled ? 'cancel' : 'up');
-					if (buttonHeld(button)) continue;
-					raw.pointerButtonsDown.delete(button);
-					raw.pointerButtonsReleased.push(button);
 				}
 			}
 
@@ -1033,10 +1084,10 @@ export function createInputPlugin<A extends string = string, G extends string = 
 					delta.x = frame.pointerDeltaX;
 					delta.y = frame.pointerDeltaY;
 
-					advanceActionSlot(unifiedSlot, currentUnifiedMap, frame.keysDown, raw.keyByCode, frame.pointerButtonsDown, pads);
+					advanceActionSlot(unifiedSlot, currentUnifiedMap, raw, pads);
 					for (const [id, map] of playerMaps) {
 						const slot = ensurePlayerSlot(id);
-						advanceActionSlot(slot, map, frame.keysDown, raw.keyByCode, frame.pointerButtonsDown, pads);
+						advanceActionSlot(slot, map, raw, pads);
 					}
 				});
 		});

@@ -117,3 +117,102 @@ test('independent contacts retain event-time coordinates, end once and support I
 	await world.dispose();
 	expect(next.contacts.size).toBe(0);
 });
+
+for (const phase of ['preUpdate', 'fixedUpdate'] as const) {
+	test(`fixed input with ${phase} polling preserves taps, player isolation and catch-up edges`, async () => {
+		const target = new EventTarget();
+		const world = ECSpresso.create().withFixedTimestep(1 / 8).withPlugin(createInputPlugin({
+			target, phase, fixed: true,
+			players: {
+				one: { jump: { keys: ['j'], codes: ['KeyJ'] } },
+				two: { jump: { codes: ['KeyK'] } },
+			},
+		})).build();
+		const first: unknown[] = [];
+		const second: unknown[] = [];
+		for (const [name, samples] of [['second', second], ['first', first]] as const) {
+			world.addSystem(name).inPhase('fixedUpdate').setProcess(({ ecs }) => {
+				const controls = inputControls(ecs.getResource('inputState'));
+				const step = controls.fixedStep('one');
+				samples.push([
+					step.step, step.isActive('jump'), step.justActivated('jump'), step.justDeactivated('jump'),
+					step.transitions.map(t => t.type), controls.fixedStep('two').justActivated('jump'),
+				]);
+			});
+		}
+		await world.initialize();
+		key(target, 'keydown', 'j', 'KeyJ');
+		key(target, 'keyup', 'j', 'KeyJ');
+		world.update(1 / 16);
+		expect(first).toHaveLength(0);
+		expect(world.getResource('inputState').player('one')?.actions.justActivated('jump')).toBe(false);
+		world.update(1 / 16);
+		key(target, 'keydown', 'j', 'KeyJ');
+		key(target, 'keydown', 'k', 'KeyK');
+		world.update(3 / 8);
+		expect(first).toEqual([
+			[0, false, true, true, ['activated', 'deactivated'], false],
+			[1, true, true, false, ['activated'], true],
+			[2, true, false, false, [], false],
+			[3, true, false, false, [], false],
+		]);
+		expect(second).toEqual(first);
+		await world.dispose();
+	});
+}
+
+test('freezes retain ordered taps, menu reset discards them, and cancellation retracts an undelivered press', async () => {
+	const target = new EventTarget();
+	const world = ECSpresso.create().withFixedTimestep(1 / 8).withPlugin(createInputPlugin<'fire', 'input' | 'play'>({
+		target, fixed: true, actions: { fire: { keys: ['j'], pointerButtons: [0] } },
+		coordinateTransform: (x, y) => ({ x: x / 2, y }),
+	})).build();
+	const input = world.getResource('inputState');
+	const controls = inputControls(input);
+	const samples: unknown[] = [];
+	world.addSystem('read').inPhase('fixedUpdate').inGroup('play').setProcess(() => {
+		const step = controls.fixedStep();
+		samples.push([step.step, step.isActive('fire'), step.dropped,
+			step.transitions.map(t => 'position' in t ? [t.type, t.pointerId, t.position.x] : t.type)]);
+	});
+	await world.initialize();
+	world.disableSystemGroup('play');
+	key(target, 'keydown', 'j');
+	world.update(1 / 8);
+	expect(input.actions.justActivated('fire')).toBe(true);
+	key(target, 'keyup', 'j');
+	pointer(target, 'pointerdown', 8, 8);
+	pointer(target, 'pointerup', 8, 10);
+	pointer(target, 'pointermove', 8, 22);
+	world.update(2 / 8);
+	expect(samples).toHaveLength(0);
+	world.enableSystemGroup('play');
+	world.update(1 / 8);
+	expect(input.pointer.position.x).toBe(11);
+	world.disableSystemGroup('play');
+	key(target, 'keydown', 'j');
+	key(target, 'keyup', 'j');
+	world.update(1 / 8);
+	controls.reset();
+	world.enableSystemGroup('play');
+	world.update(1 / 8);
+	pointer(target, 'pointerdown', 9, 4);
+	pointer(target, 'pointercancel', 9, 6);
+	world.update(1 / 8);
+	key(target, 'keydown', 'j');
+	input.setActionMap({ fire: { keys: ['k'] } });
+	world.update(1 / 8);
+	expect(samples).toEqual([
+		[3, false, 0, ['activated', 'deactivated', ['down', 8, 4], 'activated', ['up', 8, 5], 'deactivated']],
+		[5, false, 0, []],
+		[6, false, 0, [['down', 9, 2], ['cancel', 9, 3]]],
+		[7, false, 0, []],
+	]);
+	for (let i = 0; i < 129; i++) {
+		key(target, 'keydown', 'k');
+		key(target, 'keyup', 'k');
+	}
+	world.update(1 / 8);
+	expect(samples.at(-1)).toEqual([8, false, 2, Array(128).fill(['activated', 'deactivated']).flat()]);
+	await world.dispose();
+});

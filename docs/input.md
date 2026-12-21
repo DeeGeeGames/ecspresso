@@ -51,3 +51,50 @@ Plain event targets also work. With an element target the plugin listens
 on the window for contacts ending outside. Cancellation or capture loss
 ends only that ID. Subsequent up or lost-capture events are ignored once
 the contact has ended. Reset releases outstanding captures.
+
+## Fixed-step input
+
+Enable `fixed: true` when installing the plugin. Pull a view in
+`fixedUpdate`, after the input poll. With the default `preUpdate` poll, phase
+order already provides this. If the plugin itself runs in `fixedUpdate`,
+order the reader `.after(inputSystems.update)`.
+
+```ts
+world.addSystem('jump').inPhase('fixedUpdate').setProcess(({ ecs }) => {
+	if (hitStop) return;
+	const step = inputControls(ecs.getResource('inputState')).fixedStep('p1');
+	if (step.justActivated('jump')) jump();
+});
+```
+
+Omit the ID for unified actions. Each player and the unified map have
+independent buffers. The first read for a given `world.completedFixedSteps`
+index makes that step eligible. Every reader gets the same view until the
+next eligible step. The view is reused, so copy records for longer storage.
+Call only in fixed systems. Reading during a frame callback can claim the
+next index early. A disabled gameplay group or a hit stop can skip reads
+while the world keeps running. Leave the input plugin enabled to keep
+sampling pads and frame actions. Call `reset()` on both sides of a menu
+transition to discard gameplay input collected before and during the menu.
+
+Frame actions still compare consecutive polls. A complete tap between
+polls leaves no held frame action. Fixed input captures the observed
+activation and deactivation, even with zero simulation steps in the
+frame. `step.isActive` reflects held state. Both edge predicates can be
+true in one step. Iterate `step.transitions` to count separate taps in
+order. Every player can see the original pointer records before their
+resulting action edges. Pointer ownership and projection belong to the
+game. An action stays active until all its sources release. A cancelled
+last contact retracts its pending activation, or deactivates an already
+delivered hold. A change of action map clears that map's buffer and
+samples held sources without generating an activation. Make such changes
+between steps. The newest 256 records per map survive overflow.
+`step.dropped` counts discarded records since the prior eligible step.
+
+A gamepad poll cannot detect a press and release entirely between samples.
+For a scripted example, run `bun examples/player-input/pad-handoff.ts`.
+Two injected pads demonstrate validated button preference loading, disconnect,
+slot reuse, a reconnect that waits for neutral gameplay input, and deliberate
+reassignment preserving the first press. The example makes these choices
+in application code. Persist a validated action preference, not a transient
+browser slot or a claim that a pad ID uniquely identifies a controller.
