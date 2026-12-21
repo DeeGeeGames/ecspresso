@@ -1,16 +1,6 @@
-import {
-	SCREEN_W,
-	SCREEN_H,
-	createCollisionToggle,
-	createEntityCountInput,
-	createFpsOverlay,
-} from './shared';
+import { createBallScene, createBallTexture } from './balls';
+import { SCREEN_W, SCREEN_H, type StartOptions } from './shared';
 import { isBevyRuntime, type BevyRuntime } from './bevy-runtime';
-
-export type StartOptions = {
-	initialCount: number;
-	onCountChange: (count: number) => void;
-};
 
 function loadRuntime(frame: HTMLIFrameElement): Promise<BevyRuntime> {
 	return new Promise((resolve, reject) => {
@@ -45,35 +35,46 @@ function loadRuntime(frame: HTMLIFrameElement): Promise<BevyRuntime> {
 export async function startBevy(options: StartOptions): Promise<() => void> {
 	const wrap = document.createElement('div');
 	wrap.id = 'bevy-stress-wrap';
-	wrap.style.cssText = 'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#000;z-index:1';
 	const frame = document.createElement('iframe');
 	frame.title = 'Bevy benchmark';
-	frame.style.cssText = `border:0;width:100vw;max-width:calc(100vh*${SCREEN_W / SCREEN_H});max-height:100vh;aspect-ratio:${SCREEN_W}/${SCREEN_H}`;
+	frame.style.cssText = 'border:0;display:block;transform-origin:top left;pointer-events:none';
 	wrap.appendChild(frame);
 	document.body.appendChild(wrap);
 
+	// Winit uses a scale factor of 1. Fit the iframe visually
+	// without changing its internal resolution on resize or high-DPI displays.
+	frame.width = String(SCREEN_W);
+	frame.height = String(SCREEN_H);
+	function fitFrame() {
+		frame.style.transform = `scale(${wrap.getBoundingClientRect().width / SCREEN_W})`;
+	}
+	fitFrame();
+	window.addEventListener('resize', fitFrame);
+
+	let scene: ReturnType<typeof createBallScene> | undefined;
+	function destroy() {
+		scene?.destroy();
+		window.removeEventListener('resize', fitFrame);
+		wrap.remove();
+	}
+
 	try {
 		const mod = await loadRuntime(frame);
-		mod.start('#bevy-stress-canvas', options.initialCount);
-		const cleanupToggle = createCollisionToggle(mod.set_collision_enabled);
-		const cleanupCountInput = createEntityCountInput({
+		scene = createBallScene(options, {
+			label: 'Bevy 0.18 (wasm)',
+			surface: wrap,
+			spawn({ x, y, vx, vy, color }) { mod.spawn_at(x, y, vx, vy, color); },
+			clear: mod.clear_balls,
 			getCount: mod.get_count,
-			spawnAt: mod.spawn_at,
-			removeMany: mod.remove_many,
-			onChange: options.onCountChange,
+			setCamera: mod.set_camera,
+			setCollisionEnabled: mod.set_collision_enabled,
 		});
-		const cleanupOverlay = createFpsOverlay(
-			(fps) => `Bevy 0.18 (wasm)\nFPS: ${fps}\nBalls: ${mod.get_count()}`,
-		);
-
-		return function destroy() {
-			cleanupOverlay();
-			cleanupCountInput();
-			cleanupToggle();
-			wrap.remove();
-		};
+		const texture = createBallTexture();
+		const pixels = texture.getImageData(0, 0, texture.canvas.width, texture.canvas.height);
+		mod.start('#bevy-stress-canvas', new Uint8Array(pixels.data), scene.beforeStep, scene.frameRendered);
+		return destroy;
 	} catch (error) {
-		wrap.remove();
+		destroy();
 		throw error;
 	}
 }
