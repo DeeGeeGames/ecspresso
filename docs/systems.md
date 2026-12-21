@@ -447,3 +447,36 @@ const unsubscribe = world.onPostUpdate(({ ecs, dt }) => {
 
 unsubscribe();
 ```
+
+## Keeping a domain step in one place
+
+Run `bun examples/conveyor/direct.ts` from the repository root. The
+[conveyor](../examples/conveyor/conveyor.ts) accepts a parcel, advances
+the belt and counts deliveries in one function. A stopped belt returns
+before accepting anything. The first parcel moves on its first step and
+reaches position three on step three. At eight steps per second the example
+feeds two half steps and a three-step frame. It checks all four intermediate
+states against direct calls, including deliveries A then B, even after
+removing the display. Disabling the gameplay group skips a cycle of the
+script while the world clock advances. Enabling it resumes on a world step.
+
+Keep an ordered collection as ordinary data in a resource when a single
+operation owns its invariants. An application can then call the same function
+in a headless runner and in one system. This avoids rebuilding arrays from
+queries, reconciling replacements and repeating the order of operations in
+a second schedule. Add entities for views with separate lifetimes or objects
+other queries must find. Add systems for independent gates or phases. Here
+`systemScope` gives both systems the fixed phase and `.after(advanceBelt)`
+puts the optional display after the simulation even if priorities change.
+
+A synchronous event can run a handler before the publisher returns.
+An immediate spawn can appear in a later system's query that step.
+A command-buffer spawn becomes visible after that step's playback, including
+to the next step of the same frame. These boundaries matter when splitting
+a function across systems.
+
+The example warms each path and times 100,000 steps without initialization,
+rendering or comparison work. It reports direct calls, scheduled steps with
+an empty display query and scheduled steps with a display write. Compare
+the full paths across repeated runs. Their difference includes scheduling,
+resource injection, queries, change tracking and runtime noise.
