@@ -1,18 +1,33 @@
 # Input
 
-Import `createInputPlugin` and `inputControls` from
-`ecspresso/plugins/input/input`. Polling defaults to `preUpdate`. It samples
+Polling defaults to `preUpdate`. It samples
 the keyboard, pointers and up to four gamepad slots, then computes unified
 and independent player actions. Use `input.actions` for the frame view.
 
 ## Keys and context
 
+This example gives the unified map and player one the same initial bindings.
+They track their own transitions. The empty `moveX` binding reserves an
+action for a virtual axis.
+
 ```ts
+import ECSpresso from 'ecspresso';
+import { createInputPlugin, inputControls, type ActionMap } from 'ecspresso/plugins/input/input';
+
+const actions: ActionMap<'forward' | 'jump' | 'moveX'> = {
+	forward: { codes: ['KeyW'], keys: ['ArrowUp'] },
+	jump: { codes: ['Space'] },
+	moveX: {},
+};
 const plugin = createInputPlugin({
-	actions: { forward: { codes: ['KeyW'], keys: ['ArrowUp'] } },
-	players: { p1: { forward: { codes: ['KeyW'] } } },
+	actions,
+	players: { p1: actions },
+	fixed: true,
 	preventDefaultCodes: ['KeyW'],
 });
+const world = ECSpresso.create().withPlugin(plugin).build();
+const input = world.getResource('inputState');
+const controls = inputControls(input);
 ```
 
 `keys` and `input.keyboard` use logical `KeyboardEvent.key` values. A
@@ -23,8 +38,6 @@ A missing or unidentified code only supports logical matching, so keep
 the same logical value on down and up in synthetic input. A custom
 `shouldPreventDefault` takes precedence over every suppression list.
 
-Get the installation's controls with
-`const controls = inputControls(world.getResource('inputState'))`.
 Call `controls.reset()` when changing contexts. Blur, hidden documents
 and detach also reset the installation. This clears raw and sampled
 state, including edges, without generating releases. Maps survive.
@@ -60,12 +73,15 @@ order already provides this. If the plugin itself runs in `fixedUpdate`,
 order the reader `.after(inputSystems.update)`.
 
 ```ts
-world.addSystem('jump').inPhase('fixedUpdate').setProcess(({ ecs }) => {
+world.addSystem('jump').inPhase('fixedUpdate').setProcess(() => {
 	if (hitStop) return;
-	const step = inputControls(ecs.getResource('inputState')).fixedStep('p1');
+	const step = controls.fixedStep('p1');
 	if (step.justActivated('jump')) jump();
 });
 ```
+
+Here `hitStop` and `jump()` belong to the game. Register systems before
+calling `await world.initialize()`, then advance the world with `world.update(dt)`.
 
 Omit the ID for unified actions. Each player and the unified map have
 independent buffers. The first read for a given `world.completedFixedSteps`
@@ -126,7 +142,9 @@ absolute virtual contribution wins, with the earliest still-active source
 winning ties. Values must be finite in [-1, 1]. Invalid values throw
 `RangeError` and preserve the last valid value.
 
-In the [player input example](https://github.com/DeeGeeGames/ecspresso/blob/master/examples/player-input/player-input.ts),
-digital directions take precedence over the virtual stick, followed by
-the first gamepad's axes. This policy is independent of the plugin's
-button aggregation. The stick and jump pad use real pointer IDs.
+In the [player input demo](https://ecspresso.deegeegames.com/examples/player-input/),
+drag the stick with one finger and hold **Boost** with another. Release
+Boost while dragging to slow down without stopping. Each control uses its
+own pointer ID. The [example code](https://github.com/DeeGeeGames/ecspresso/blob/master/examples/player-input/player-input.ts)
+chooses each movement axis independently, taking the first nonzero value
+from the keyboard, the virtual stick, then the first gamepad.
