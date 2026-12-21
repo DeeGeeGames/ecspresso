@@ -562,3 +562,8 @@ export function createCollisionPlugin<L extends string, G extends string = 'phys
 				});
 		});
 }
+
+export {
+	castShape, overlapsShape, overlapsBeam, createColliderQuery,
+	type Shape2D, type PositionedShape, type ShapeCast, type ShapeHit, type ColliderQuery, type ColliderHit,
+} from '../../utils/collision-queries';
