@@ -469,10 +469,7 @@ export function createCollisionPlugin<L extends string, G extends string = 'phys
 			// Grow-only pool of BaseColliderInfo slots reused across frames.
 			// Steady-state: zero allocations per frame once the pool is warm.
 			const colliderPool: BaseColliderInfo<CollisionLayerType>[] = [];
-			const broadphaseScratch = createBroadphaseScratch<BaseColliderInfo<CollisionLayerType>>();
-			// Cached spatial index reference (resolved once on first frame).
-			let cachedSI: SpatialIndex | undefined;
-			let siResolved = false;
+			const broadphaseScratch = createBroadphaseScratch();
 
 			const ensureSlot = (idx: number, entityId: number, layer: CollisionLayerType, collidesWith: readonly CollisionLayerType[]): BaseColliderInfo<CollisionLayerType> => {
 				let slot = colliderPool[idx];
@@ -560,11 +557,8 @@ export function createCollisionPlugin<L extends string, G extends string = 'phys
 						count++;
 					}
 
-					if (!siResolved) {
-						cachedSI = ecs.tryGetResource<SpatialIndex>('spatialIndex');
-						siResolved = true;
-					}
-					detectCollisions(colliderPool, count, broadphaseScratch, cachedSI, onCollisionDetected<CollisionLayerType>, ecs.eventBus);
+					const spatialIndex = ecs.tryGetResource<SpatialIndex>('spatialIndex');
+					detectCollisions(colliderPool, count, broadphaseScratch, spatialIndex, onCollisionDetected<CollisionLayerType>, ecs.eventBus);
 				});
 		});
 }

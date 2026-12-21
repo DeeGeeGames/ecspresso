@@ -79,26 +79,14 @@ export interface SpatialIndexPluginOptions<G extends string = 'spatialIndex'> {
 	cellSize?: number;
 	/** System group name (default: 'spatialIndex') */
 	systemGroup?: G;
-	/** Priority for rebuild systems (default: 2000, before collision) */
+	/** Override both rebuild priorities (defaults: 950 fixed, 400 post) */
 	priority?: number;
 	/**
 	 * Phases to register rebuild systems in (default: ['fixedUpdate', 'postUpdate']).
 	 *
-	 * When both phases are registered, the `postUpdate` rebuild is
-	 * automatically skipped on cycles where:
-	 *   1. The `fixedUpdate` rebuild already ran this cycle, AND
-	 *   2. No entity hierarchy exists.
-	 *
-	 * In flat-hierarchy scenes `transform-propagation` copies
-	 * `localTransform → worldTransform` unchanged, so the postUpdate
-	 * grid would duplicate the fixedUpdate one. The skip is automatic
-	 * and re-engages once any parent relationship is set, or whenever
-	 * `fixedUpdate` doesn't run that cycle (sub-fixed-DT frames).
-	 *
-	 * Edge case: if you write to `worldTransform` directly between
-	 * phases without using `transform-propagation` or entity hierarchy,
-	 * the auto-skip will leave your writes unindexed. Set
-	 * `phases: ['postUpdate']` explicitly to bypass the auto-skip.
+	 * Fixed snapshots use local transforms after default physics integration.
+	 * Post snapshots use world transforms after default propagation, including
+	 * flat scenes where resolution or application updates moved a collider.
 	 */
 	phases?: ReadonlyArray<SpatialIndexPhase>;
 	/** Per-phase constraints; keys for unregistered phases are rejected. */
@@ -137,7 +125,7 @@ export function createSpatialIndexPlugin<G extends string = 'spatialIndex'>(
 	const {
 		cellSize = 64,
 		systemGroup = 'spatialIndex',
-		priority = 2000,
+		priority,
 		phases = ['fixedUpdate', 'postUpdate'] as const,
 		ordering,
 	} = options ?? {};
@@ -158,50 +146,32 @@ export function createSpatialIndexPlugin<G extends string = 'spatialIndex'>(
 
 			world.addResource('spatialIndex', resource);
 
-			// Flag flipped true by the fixedUpdate rebuild; checked + reset by the
-			// postUpdate rebuild to detect whether fixedUpdate ran this cycle.
-			// Lets postUpdate auto-skip when its grid would duplicate fixedUpdate's
-			// in flat-hierarchy scenes — without breaking sub-fixed-DT frames
-			// where only postUpdate runs.
-			let fixedRebuildRanThisCycle = false;
-
 			// Register a rebuild system for each requested phase
 			for (const phase of phases) {
 				const transformComponent = phase === 'fixedUpdate' ? 'localTransform' : 'worldTransform';
-				const isPostUpdate = phase === 'postUpdate';
+				const defaultPriority = phase === 'fixedUpdate' ? 950 : 400;
 
 				world
 					.addSystem(`spatial-index-rebuild-${phase}`)
 					.withRef(spatialIndexSystems.rebuild[phase])
 					.before(...ordering?.[phase]?.before ?? [])
 					.after(...ordering?.[phase]?.after ?? [])
-					.setPriority(priority)
+					.setPriority(priority ?? defaultPriority)
 					.inPhase(phase)
 					.inGroup(systemGroup)
-					.addQuery('aabbOnly', {
+					.addQuery('boxes', {
 						with: [transformComponent, 'aabbCollider'],
-						without: ['circleCollider'],
 					})
 					.addQuery('circleOnly', {
 						with: [transformComponent, 'circleCollider'],
 						without: ['aabbCollider'],
 					})
-					.addQuery('both', {
-						with: [transformComponent, 'aabbCollider', 'circleCollider'],
-					})
-					.setProcess(({ queries, ecs }) => {
-						if (isPostUpdate) {
-							const ranFixed = fixedRebuildRanThisCycle;
-							fixedRebuildRanThisCycle = false;
-							// Skip only when fixedUpdate populated the grid this
-							// cycle AND no hierarchy exists (so worldTransform
-							// equals localTransform — identical grid data).
-							if (ranFixed && !ecs.entityManager.hasHierarchy) return;
-						}
-
+					.runWhenEmpty()
+					.setProcess(({ queries }) => {
 						clearGrid(grid);
 
-						for (const entity of queries.aabbOnly) {
+						// Like the narrowphase, a box takes precedence when both shapes exist.
+						for (const entity of queries.boxes) {
 							const transform = entity.components[transformComponent];
 							const { aabbCollider } = entity.components;
 							const x = transform.x + (aabbCollider.offsetX ?? 0);
@@ -216,21 +186,6 @@ export function createSpatialIndexPlugin<G extends string = 'spatialIndex'>(
 							const y = transform.y + (circleCollider.offsetY ?? 0);
 							insertEntity(grid, entity.id, x, y, circleCollider.radius, circleCollider.radius);
 						}
-
-						// Conservative broadphase: stack both offsets and take the
-						// larger half-extent in each axis. Preserves the previous
-						// "both colliders" behavior exactly.
-						for (const entity of queries.both) {
-							const transform = entity.components[transformComponent];
-							const { aabbCollider, circleCollider } = entity.components;
-							const x = transform.x + (aabbCollider.offsetX ?? 0) + (circleCollider.offsetX ?? 0);
-							const y = transform.y + (aabbCollider.offsetY ?? 0) + (circleCollider.offsetY ?? 0);
-							const halfW = Math.max(aabbCollider.width / 2, circleCollider.radius);
-							const halfH = Math.max(aabbCollider.height / 2, circleCollider.radius);
-							insertEntity(grid, entity.id, x, y, halfW, halfH);
-						}
-
-						if (!isPostUpdate) fixedRebuildRanThisCycle = true;
 					});
 			}
 		});

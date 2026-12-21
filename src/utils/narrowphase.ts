@@ -6,7 +6,7 @@
  * the physics2D plugin (impulse response).
  */
 
-import type { SpatialIndex } from './spatial-hash';
+import { clearGrid, createGrid, gridQueryRect, insertEntity, type SpatialHashGrid, type SpatialIndex } from './spatial-hash';
 import { createLayerBitRegistry } from './layer-bit-registry';
 
 // ==================== Contact ====================
@@ -285,27 +285,15 @@ export function computeContact(a: BaseColliderInfo, b: BaseColliderInfo, out: Co
 
 // ==================== Collision Iteration ====================
 
-const _broadphaseCandidates: number[] = [];
-
-/**
- * Per-caller scratch for the broadphase entityId → collider lookup.
- *
- * Dense `arr` indexed by entityId, paired with a `gen` stamp array that marks
- * which slots are live this call. Bumping `current` invalidates all prior
- * entries without clearing — replaces the per-frame `Map.clear()` + N
- * `Map.set()` allocation churn that a `Map<number, I>` would incur.
- *
- * Owned per plugin instance (alongside its `colliderPool`), so concurrent
- * worlds don't share state and `I` stays fully typed without erasure.
- */
-export interface BroadphaseScratch<I extends BaseColliderInfo> {
-	arr: (I | undefined)[];
-	gen: number[];
-	current: number;
+/** Per-installation scratch. Pool indices preserve brute-force solver order. */
+export interface BroadphaseScratch {
+	order: number[];
+	candidates: number[];
+	displaced?: SpatialHashGrid;
 }
 
-export function createBroadphaseScratch<I extends BaseColliderInfo>(): BroadphaseScratch<I> {
-	return { arr: [], gen: [], current: 0 };
+export function createBroadphaseScratch(): BroadphaseScratch {
+	return { order: [], candidates: [] };
 }
 
 let _bruteForceWarned = false;
@@ -319,7 +307,7 @@ const BRUTE_FORCE_WARN_THRESHOLD = 50;
  * The array itself may be a grow-only pool — only indices `[0, count)`
  * are iterated, so trailing pool slots are ignored.
  *
- * `scratch` is a caller-owned `BroadphaseScratch<I>` used by the broadphase
+ * `scratch` is a caller-owned `BroadphaseScratch` used by the broadphase
  * path as an entityId → collider lookup. Allocate it once per plugin instance
  * and pass the same reference every call.
  *
@@ -329,15 +317,15 @@ const BRUTE_FORCE_WARN_THRESHOLD = 50;
 export function detectCollisions<I extends BaseColliderInfo, C>(
 	colliders: I[],
 	count: number,
-	scratch: BroadphaseScratch<I>,
+	scratch: BroadphaseScratch,
 	spatialIndex: SpatialIndex | undefined,
 	onContact: (a: I, b: I, contact: Contact, context: C) => void,
 	context: C,
 ): void {
-	if (spatialIndex) {
+	if (spatialIndex && matchesSnapshot(colliders, count, spatialIndex)) {
 		broadphaseDetect(colliders, count, scratch, spatialIndex, onContact, context);
 	} else {
-		bruteForceDetect(colliders, count, onContact, context);
+		bruteForceDetect(colliders, count, onContact, context, !spatialIndex);
 	}
 }
 
@@ -346,8 +334,9 @@ function bruteForceDetect<I extends BaseColliderInfo, C>(
 	count: number,
 	onContact: (a: I, b: I, contact: Contact, context: C) => void,
 	context: C,
+	warn: boolean,
 ): void {
-	if (!_bruteForceWarned && count >= BRUTE_FORCE_WARN_THRESHOLD) {
+	if (warn && !_bruteForceWarned && count >= BRUTE_FORCE_WARN_THRESHOLD) {
 		_bruteForceWarned = true;
 		console.warn(
 			`[ecspresso] Collision detection is using O(n²) brute force with ${count} colliders. ` +
@@ -372,50 +361,92 @@ function bruteForceDetect<I extends BaseColliderInfo, C>(
 	}
 }
 
+// A fixed index may describe local space while this consumer uses world
+// space. Also catch custom schedules, edits and spawns after the last rebuild.
+function matchesSnapshot(colliders: BaseColliderInfo[], count: number, index: SpatialIndex): boolean {
+	for (let i = 0; i < count; i++) {
+		const c = colliders[i];
+		if (!c) continue;
+		const entry = index.getEntry(c.entityId);
+		if (!entry || entry.x !== c.x || entry.y !== c.y
+			|| entry.halfW !== (c.shape === AABB_SHAPE ? c.halfWidth : c.radius)
+			|| entry.halfH !== (c.shape === AABB_SHAPE ? c.halfHeight : c.radius)) return false;
+	}
+	return true;
+}
+
+function enteredNewCell(c: BaseColliderInfo, x: number, y: number, inv: number): boolean {
+	if (x === c.x && y === c.y) return false;
+	const w = c.shape === AABB_SHAPE ? c.halfWidth : c.radius;
+	const h = c.shape === AABB_SHAPE ? c.halfHeight : c.radius;
+	return Math.floor((c.x - w) * inv) < Math.floor((x - w) * inv)
+		|| Math.floor((c.x + w) * inv) > Math.floor((x + w) * inv)
+		|| Math.floor((c.y - h) * inv) < Math.floor((y - h) * inv)
+		|| Math.floor((c.y + h) * inv) > Math.floor((y + h) * inv);
+}
+
+function ascending(a: number, b: number): number {
+	return a - b;
+}
+
 function broadphaseDetect<I extends BaseColliderInfo, C>(
 	colliders: I[],
 	count: number,
-	scratch: BroadphaseScratch<I>,
+	scratch: BroadphaseScratch,
 	spatialIndex: SpatialIndex,
 	onContact: (a: I, b: I, contact: Contact, context: C) => void,
 	context: C,
 ): void {
-	const arr = scratch.arr;
-	const stamps = scratch.gen;
-	const gen = ++scratch.current;
+	const { order, candidates } = scratch;
+	const inv = spatialIndex.grid.invCellSize;
+	if (scratch.displaced) clearGrid(scratch.displaced);
 	for (let i = 0; i < count; i++) {
 		const c = colliders[i];
-		if (!c) continue;
-		const id = c.entityId;
-		arr[id] = c;
-		stamps[id] = gen;
+		if (c) order[c.entityId] = i;
 	}
 
 	for (let i = 0; i < count; i++) {
 		const a = colliders[i];
 		if (!a) continue;
+		const w = a.shape === AABB_SHAPE ? a.halfWidth : a.radius;
+		const h = a.shape === AABB_SHAPE ? a.halfHeight : a.radius;
+		let last = i;
 
-		const aHalfW = a.shape === AABB_SHAPE ? a.halfWidth : a.radius;
-		const aHalfH = a.shape === AABB_SHAPE ? a.halfHeight : a.radius;
-
-		_broadphaseCandidates.length = 0;
-		spatialIndex.queryRectInto(
-			a.x - aHalfW, a.y - aHalfH,
-			a.x + aHalfW, a.y + aHalfH,
-			_broadphaseCandidates,
-			a.entityId,
-		);
-
-		for (const bId of _broadphaseCandidates) {
-			if (stamps[bId] !== gen) continue;
-			const b = arr[bId];
-			if (!b) continue;
-
-			if (((a.collidesWithMask & b.layerBit) | (b.collidesWithMask & a.layerBit)) === 0) continue;
-
-			if (!computeContact(a, b, _sharedContact)) continue;
-
-			onContact(a, b, _sharedContact, context);
+		// A solver correction can move either body into a cell absent from
+		// the snapshot. Re-query A from its new pose and include displaced Bs
+		// in later searches without mutating the public spatial index.
+		while (last < count - 1) {
+			const x = a.x;
+			const y = a.y;
+			candidates.length = 0;
+			spatialIndex.queryRectInto(x - w, y - h, x + w, y + h, candidates);
+			if (scratch.displaced) gridQueryRect(scratch.displaced, x - w, y - h, x + w, y + h, candidates);
+			let n = 0;
+			for (const id of candidates) {
+				const j = order[id];
+				// A stale pool index or unrelated collider must never enter the solver.
+				if (j !== undefined && j > last && j < count && colliders[j]?.entityId === id) candidates[n++] = j;
+			}
+			candidates.length = n;
+			if (n > 1) candidates.sort(ascending);
+			for (const j of candidates) {
+				if (j <= last) continue;
+				last = j;
+				const b = colliders[j];
+				if (!b || ((a.collidesWithMask & b.layerBit) | (b.collidesWithMask & a.layerBit)) === 0) continue;
+				if (!computeContact(a, b, _sharedContact)) continue;
+				const bx = b.x;
+				const by = b.y;
+				onContact(a, b, _sharedContact, context);
+				if (enteredNewCell(b, bx, by, inv)) {
+					scratch.displaced ??= createGrid(spatialIndex.grid.cellSize);
+					insertEntity(scratch.displaced, b.entityId, b.x, b.y,
+						b.shape === AABB_SHAPE ? b.halfWidth : b.radius,
+						b.shape === AABB_SHAPE ? b.halfHeight : b.radius);
+				}
+				if (enteredNewCell(a, x, y, inv)) break;
+			}
+			if (!enteredNewCell(a, x, y, inv)) break;
 		}
 	}
 }
