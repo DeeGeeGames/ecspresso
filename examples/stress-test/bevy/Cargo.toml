@@ -6,9 +6,14 @@ edition = "2021"
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+default = ["bevy/bevy_sprite", "bevy/bevy_sprite_render"]
+three-d = ["bevy/bevy_pbr"]
+
 [profile.release]
 opt-level = 3
-lto = "fat"
+# Bound link-time memory when optimizing the 3D renderer for WebAssembly.
+lto = "thin"
 codegen-units = 1
 panic = "abort"
 
@@ -18,8 +23,6 @@ bevy = { version = "0.18", default-features = false, features = [
 	"bevy_window",
 	"bevy_render",
 	"bevy_core_pipeline",
-	"bevy_sprite",
-	"bevy_sprite_render",
 	"bevy_asset",
 	"bevy_log",
 	"webgl2",

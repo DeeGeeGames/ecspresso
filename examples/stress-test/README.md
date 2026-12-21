@@ -5,11 +5,11 @@ Run `bun run examples`. Compare results **within** one of these scenes.
 | Route | Comparison |
 | --- | --- |
 | `/stress-test/` | ECSpresso with PixiJS, Phaser Arcade, and Bevy with a custom circle solver compiled to WebAssembly |
-| `/stress-test-3D/` | ECSpresso with Three.js, using either a spatial index or brute-force collision detection in the same volume |
+| `/stress-test-3D/` | ECSpresso with Three.js and Bevy with a custom WebAssembly sphere solver, each with spatial indexing and brute force |
 
 ## Repeat a run
 
-1. Set a ball count and choose the collision setting. Leave collisions on to compare the two 3D detection methods.
+1. Set a ball count and choose the collision setting. Leave collisions on to compare the two 3D detection methods. Use the same column to compare engines or the same row to compare methods.
 2. Press **Set** to restart with the same seed and camera, even if the count is unchanged. Wait for 30 warmup frames and the 120-frame sample.
 3. Switch engines or detection methods. This restarts the seeded scene with the current count and collision setting. Repeat in reverse order to check for drift.
 
@@ -34,11 +34,19 @@ WebGL at 1920×1080 with multisampling off. They use equal masses, unit bounce,
 matching per-step damping and the same walls. Turning collisions off skips
 both ball contacts and rebuilding the spatial index. Wall bounces continue.
 
-This measures complete browser implementations. Rendering pipelines, numeric
-precision, indexing and contact resolution differ. Positions can diverge after
-contacts. The 3D scene keeps its own sphere sizes, velocities and camera, and
-renders at the window size. For paired physics inputs without rendering, see
-the [CLI benchmarks](../../bench/README.md).
+The four 3D runs share the same seeded sphere positions, velocities, colors,
+camera and pointer input in a 240-unit cube. Each renderer submits every sphere
+as a 12-by-8 UV mesh at the window's CSS pixel dimensions with multisampling
+and shadows off. Both engines use radius 0.4, unit mass, drag 0.005, restitution
+0.85 and no gravity. The index rebuilds a 4-unit grid after movement and wall
+bounces. Brute force tests each unordered pair. Disabling collisions skips
+both the grid and pair checks while keeping wall bounces.
+
+These are end-to-end browser measurements. Bevy uses its own renderer and
+custom Rust collision systems. Lighting, batching, numeric precision and
+contact ordering can differ between engines, so trajectories may diverge.
+For paired physics inputs without rendering, see the
+[CLI benchmarks](../../bench/README.md).
 
 ## Build Bevy
 
@@ -51,8 +59,9 @@ cargo install wasm-bindgen-cli --version 0.2.106 --locked
 bun run examples:build:bevy
 ```
 
-The Bevy button is disabled when its generated files are absent, leaving the
-other engines usable. Reload the page after building Bevy.
+The build produces separate 2D and 3D modules so the sprite benchmark doesn't
+load the 3D renderer. Missing files disable only the corresponding Bevy
+choices. Reload the page after building Bevy.
 
 The generated files live in `bevy/pkg/` and are ignored by Git. Rebuild them
 after changing the Rust source. `bun scripts/build-examples.ts` copies these

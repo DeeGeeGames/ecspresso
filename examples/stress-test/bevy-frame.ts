@@ -1,9 +1,10 @@
-import { isBevyRuntime } from './bevy-runtime';
+import { circles, spheres } from './bevy-runtime';
 
 try {
-	const moduleUrl = new URL('./bevy/pkg/bevy_stress_test.js', document.baseURI).href;
+	const build = new URLSearchParams(location.search).get('build') === spheres.name ? spheres : circles;
+	const moduleUrl = new URL(`./bevy/pkg/${build.name}.js`, document.baseURI).href;
 	const module: unknown = await import(moduleUrl);
-	if (!isBevyRuntime(module) || !('default' in module) || typeof module.default !== 'function') {
+	if (!build.isRuntime(module) || !('default' in module) || typeof module.default !== 'function') {
 		throw new Error('Invalid Bevy WebAssembly module');
 	}
 	await module.default();

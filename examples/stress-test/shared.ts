@@ -48,6 +48,7 @@ export function createBenchmarkControls(options: StartOptions, benchmark: Benchm
 	toggle.style.cssText = 'position:fixed;bottom:12px;right:12px;z-index:999999;padding:6px 14px;font:13px/1 monospace;background:#2a2a3e;border:1px solid #555;border-radius:4px;cursor:pointer';
 
 	const overlay = document.createElement('div');
+	overlay.className = 'benchmark-results';
 	overlay.style.cssText = 'position:fixed;top:12px;right:12px;z-index:999999;padding:6px 10px;font:12px/1.4 monospace;background:rgba(0,0,0,0.75);color:#0f0;border:1px solid #333;border-radius:4px;pointer-events:none;white-space:pre';
 	if (profile) overlay.style.top = '68px';
 
