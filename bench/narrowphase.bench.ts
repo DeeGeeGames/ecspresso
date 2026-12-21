@@ -132,7 +132,7 @@ function measure(
 ): RunResult {
 	let pairHits = 0;
 	const onContact = (_a: BaseColliderInfo<'ball'>, _b: BaseColliderInfo<'ball'>, _c: Contact) => { pairHits++; };
-	const scratch = createBroadphaseScratch<BaseColliderInfo<'ball'>>();
+	const scratch = createBroadphaseScratch();
 
 	// Warmup — let the JIT settle
 	for (let i = 0; i < 10; i++) {
@@ -180,6 +180,7 @@ function main() {
 
 		const brute = measure(colliders, undefined, args.iters);
 		const broad = measure(colliders, index, args.iters);
+		if (count > 1 && grid._queryGen === 0) throw new Error(`Index unused at N=${count}`);
 		if (brute.pairHits !== broad.pairHits) throw new Error(`Collision pair counts differ at N=${count}`);
 
 		printRow([
