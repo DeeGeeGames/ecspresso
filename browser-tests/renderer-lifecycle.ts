@@ -1,5 +1,6 @@
 import ECSpresso, { PluginInstallationError } from '../src/index';
 import { createParts, viewOwnership } from '../examples/renderer-3d/ownership';
+import { childOffset, createPresentation, step } from '../examples/renderer-3d/presentation';
 import { Application, CanvasSource, Sprite, Texture } from 'pixi.js';
 import { BoxGeometry, Group, Mesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PerspectiveCamera, Scene, WebGLRenderer } from 'three';
 import { createRenderer2DPlugin, createSpriteComponents } from '../src/plugins/rendering/renderer2D';
@@ -295,6 +296,83 @@ function failedViewSetup(): void {
 		'Failed setup must release acquired assets once despite a throwing cleanup');
 }
 
+async function interpolatedFrames(): Promise<void> {
+	const baseline = pendingFrames.size;
+	const renderer = new WebGLRenderer();
+	const scene = new Scene();
+	const camera = new PerspectiveCamera(60, 2);
+	camera.position.z = 100;
+	const rad = Math.PI / 180;
+	const initial = { x: 0, yaw: 350 * rad };
+	try {
+		const demo = await createPresentation(renderer, scene, camera, initial, pose => ({
+			x: pose.x + 10, yaw: (pose.yaw + 20 * rad) % (Math.PI * 2),
+		}));
+		const { world, motion, draws } = demo;
+		const original = renderer.render.bind(renderer);
+		let frames = 0;
+		let offscreen = 0;
+		let final = 0;
+		let parentX = 0;
+		let childX = 0;
+		let childZ = 0;
+		renderer.render = function render(object, camera) {
+			if (object === scene) {
+				assert(renderer.getRenderTarget() !== null, 'Extra default Three draw');
+				const { a, b } = demo.pair;
+				parentX = a.components.group.matrixWorld.elements[12];
+				childX = b.components.group.matrixWorld.elements[12];
+				childZ = b.components.group.matrixWorld.elements[14];
+				offscreen++;
+			} else {
+				assert(renderer.getRenderTarget() === null, 'Missing canvas output');
+				final++;
+			}
+			original(object, camera);
+		};
+
+		function frame(dt: number, expectedX: number, degrees: number) {
+			world.update(dt);
+			frames++;
+			assert(Math.abs(parentX - expectedX) < 1e-6
+				&& Math.abs(childX - (expectedX + childOffset * Math.cos(degrees * rad))) < 1e-6
+				&& Math.abs(childZ + childOffset * Math.sin(degrees * rad)) < 1e-6,
+				`Stale interpolated matrices on draw ${frames}: ${parentX}, ${childX}, ${childZ}`);
+		}
+
+		try {
+			frame(0, 0, 350);
+			frame(1.5 * step, 5, 0);
+			const current = motion.current;
+			frame(0.25 * step, 7.5, 5);
+			assert(motion.previous === initial && motion.current === current && current.x === 10
+				&& Math.abs(current.yaw - 10 * rad) < 1e-6, 'Display interpolation changed a simulation sample');
+			frame(3 * step, 37.5, 65);
+			assert(motion.previous.x === 30 && motion.current.x === 40, 'Lost the last catch-up pair');
+			demo.pause(true);
+			demo.replaceA();
+			frame(2.5 * step, 37.5, 65);
+			demo.pause(false);
+			frame(0, 40, 70);
+			demo.teleport({ x: 12, yaw: 90 * rad });
+			frame(0, 12, 90);
+			const old = demo.pair;
+			demo.reset();
+			frame(0, 0, 350);
+			assert(old.a.components.group.parent === null && old.b.components.group.parent === null,
+				'Reset retained a view from the previous scene');
+			assert(draws.callbacks === frames && draws.offscreen === frames && draws.final === frames
+				&& offscreen === frames && final === frames, 'Expected one callback, one scene pass and one output per update');
+			assert(pendingFrames.size === baseline, 'Application-owned loop scheduled a second animation frame');
+		} finally {
+			await demo.dispose();
+		}
+		assert(pendingFrames.size === baseline && scene.children.length === 0, 'Animation or views survived teardown');
+	} finally {
+		renderer.dispose();
+	}
+}
+
 async function pixiInstallationIsolation(): Promise<void> {
 	const container = document.createElement('div');
 	document.body.appendChild(container);
@@ -359,10 +437,11 @@ try {
 	await stationaryReplacement();
 	await ownedViews();
 	failedViewSetup();
+	await interpolatedFrames();
 	await pixiInstallationIsolation();
 	await threeInstallationIsolation();
 	document.body.dataset['status'] = 'passed';
-	document.body.textContent = 'PASS: Pixi/Three ownership, view replacement and rollback, frame dispatch, and installation isolation';
+	document.body.textContent = 'PASS: Pixi/Three ownership, view replacement and rollback, interpolation and pass counts, and installation isolation';
 } catch (error) {
 	document.body.dataset['status'] = 'failed';
 	document.body.textContent = String(error);

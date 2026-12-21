@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Three.js presentation · ECSpresso</title>
+	<link rel="stylesheet" href="../styles.css">
+	<script src="./renderer-3d.ts" type="module"></script>
+	<style>
+		body { height: auto; overflow: auto; color: #f4f6fe; background: #10141b; font: 16px/1.5 system-ui, sans-serif; }
+		main { width: min(94%, 980px); margin: 24px auto; }
+		a { color: #9fb2d0; }
+		h1 { margin: 14px 0 0; font-size: clamp(24px, 4vw, 34px); letter-spacing: -0.035em; }
+		p { margin: 6px 0 16px; color: #c5cddd; }
+		#stage { height: clamp(220px, 40vw, 420px); position: relative; overflow: hidden; border-radius: 12px; }
+		#stage output { position: absolute; top: 14px; left: 16px; color: #c5d4f3; }
+		#stage canvas { display: block; }
+		.controls, .readings { display: flex; gap: 10px; flex-wrap: wrap; margin: 16px 0; }
+		button { background: #202833; color: inherit; font: inherit; border: 1px solid #526073; padding: 6px 15px; border-radius: 6px; cursor: pointer; }
+		button:hover { background: #374153; }
+		button:disabled { opacity: 0.4; cursor: default; }
+		#pause { background: #47dcca; color: #082722; min-width: 100px; }
+		.readings { font: 14px/1.6 ui-monospace, monospace; justify-content: space-between; color: #bcc7d9; }
+		output { font-variant-numeric: tabular-nums; color: #fff; }
+		strong { color: #47dcca; }
+		strong:last-of-type { color: #ffae52; }
+	</style>
+</head>
+<body>
+	<main>
+		<a href="/">← Examples</a>
+		<h1>Fixed steps, smooth motion</h1>
+		<p><strong>A</strong> moves eight times a second. Its child <strong>B</strong> follows the interpolated pose on every draw.</p>
+		<div id="stage"><output id="rates"></output></div>
+		<div class="controls">
+			<button id="pause">Pause</button>
+			<button id="teleport">Teleport</button>
+			<button id="replace">Replace A</button>
+			<button id="remove">Remove B</button>
+			<button id="reset">Reset scene</button>
+		</div>
+		<div class="readings">
+			<span>Simulation X &nbsp;<output id="samples"></output></span>
+			<span>Alpha &nbsp;<output id="alpha"></output></span>
+			<span>Display X &nbsp;<output id="display"></output></span>
+		</div>
+		<div class="readings">
+			<span>Frame callbacks &nbsp;<output id="callbacks"></output></span>
+			<span>Offscreen passes &nbsp;<output id="offscreen"></output></span>
+			<span>Canvas outputs &nbsp;<output id="final"></output></span>
+		</div>
+		<p>Pause to freeze the display while the world keeps ticking. Replace A to release its material, then remove B to release their shared geometry and texture.</p>
+	</main>
+</body>
+</html>
