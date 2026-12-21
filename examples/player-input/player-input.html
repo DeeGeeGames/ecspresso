@@ -6,8 +6,32 @@
 	<title>Player Input</title>
 	<link rel="stylesheet" href="../styles.css">
 	<script src="./player-input.ts" type="module" defer></script>
+	<style>
+		body { color: #3c2516; font: 14px system-ui, sans-serif; user-select: none; }
+		header { position: absolute; inset: 18px 16px auto 72px; text-align: center; }
+		output { display: block; margin-top: 6px; font-variant-numeric: tabular-nums; }
+		details { margin-top: 8px; background: #fff6eae8; }
+		summary { cursor: pointer; color: #9d683d; }
+		ol { display: inline-block; text-align: left; line-height: 1.6; padding-left: 24px; }
+		.pad { position: absolute; bottom: 24px; display: grid; place-items: center;
+			border: 2px solid #c8956a; border-radius: 50%; background: #f3dcc1c0; touch-action: none; }
+		#stick { left: 24px; width: 112px; height: 112px; }
+		#stick span { background: #9d683d; border-radius: 50%; width: 42px; height: 42px; pointer-events: none; }
+		#boost { right: 24px; width: 88px; height: 88px; font-weight: bold; }
+		#boost.held { color: #fff6ea; background: #b85b3d; }
+	</style>
 </head>
 <body>
 	<a class="back" href="/">Back</a>
+	<header>
+		Move with WASD, arrow keys or the stick. Hold Space or Boost for speed.
+		<output></output>
+		<details>
+			<summary>Two simulated gamepads</summary>
+			<ol></ol>
+		</details>
+	</header>
+	<div class="pad" id="stick"><span></span></div>
+	<div class="pad" id="boost">Boost</div>
 </body>
 </html>

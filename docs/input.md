@@ -126,7 +126,7 @@ absolute virtual contribution wins, with the earliest still-active source
 winning ties. Values must be finite in [-1, 1]. Invalid values throw
 `RangeError` and preserve the last valid value.
 
-In the [player input example](../examples/player-input/player-input.ts),
+In the [player input example](https://github.com/DeeGeeGames/ecspresso/blob/master/examples/player-input/player-input.ts),
 digital directions take precedence over the virtual stick, followed by
 the first gamepad's axes. This policy is independent of the plugin's
 button aggregation. The stick and jump pad use real pointer IDs.
