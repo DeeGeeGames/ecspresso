@@ -7,7 +7,7 @@ All notable changes to ECSpresso are documented here. Format loosely follows [Ke
 ### Changed
 
 - The 2D browser benchmark matches the scene, resolution and timing across ECSpresso, Phaser and Bevy.
-- The 3D browser benchmark compares indexed and brute-force collisions in the same sphere scene.
+- The 3D browser benchmark compares ECSpresso and Bevy with both spatial indexing and brute-force collisions in the same sphere scene.
 - The 2D and 3D physics benchmarks support `--compare` to time both methods from matching inputs on each step.
 
 ### Fixed

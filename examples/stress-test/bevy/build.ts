@@ -1,18 +1,17 @@
 import { $ } from 'bun';
 import { join } from 'path';
 
-const BEVY_DIR = import.meta.dir;
-const TARGET_WASM = join(
-	BEVY_DIR,
-	'target',
-	'wasm32-unknown-unknown',
-	'release',
-	'bevy_stress_test.wasm',
-);
-const PKG_DIR = join(BEVY_DIR, 'pkg');
+const dir = import.meta.dir;
+const target = join(dir, 'target/wasm32-unknown-unknown/release/bevy_stress_test.wasm');
+const pkg = join(dir, 'pkg');
 
-await $`cargo build --locked --target wasm32-unknown-unknown --release`.cwd(BEVY_DIR);
-await $`wasm-bindgen --target web --out-dir ${PKG_DIR} --no-typescript ${TARGET_WASM}`;
+async function build(name: string, flags: string[]) {
+	await $`cargo build --locked --target wasm32-unknown-unknown --release ${flags}`.cwd(dir);
+	await $`wasm-bindgen --target web --out-dir ${pkg} --out-name ${name} --no-typescript ${target}`;
+	const wasm = Bun.file(join(pkg, `${name}_bg.wasm`));
+	console.log(`${name}: ${(wasm.size / 1024 / 1024).toFixed(1)} MB → ${pkg}`);
+}
 
-const wasmFile = Bun.file(join(PKG_DIR, 'bevy_stress_test_bg.wasm'));
-console.log(`bevy wasm: ${(wasmFile.size / 1024 / 1024).toFixed(1)} MB → ${PKG_DIR}`);
+// Keep the 3D renderer, pipelines and shader assets out of the sprite benchmark.
+await build('bevy_stress_test', []);
+await build('bevy_stress_test_3d', ['--no-default-features', '--features', 'three-d']);

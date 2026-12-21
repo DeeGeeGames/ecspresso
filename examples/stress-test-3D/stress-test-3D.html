@@ -5,6 +5,19 @@
 	<meta name="viewport" content="width=device-width, initial-scale=1.0">
 	<title>Stress Test 3D</title>
 	<link rel="stylesheet" href="../styles.css">
+	<style>
+		#bevy-stress-wrap, #bevy-stress-wrap iframe { width: 100%; height: 100%; }
+		.benchmark-modes { grid-template-rows: auto auto; width: max-content; max-width: calc(100% - 140px); }
+		.benchmark-modes button { text-wrap: balance; }
+		.benchmark-status { top: auto !important; bottom: 72px; width: max-content; max-width: 90%; overflow-wrap: anywhere; }
+		@media (max-width: 1020px) {
+			.benchmark-results { top: 104px !important; }
+		}
+		@media (max-width: 620px) {
+			.benchmark-modes { top: 48px !important; max-width: calc(100% - 36px); }
+			.benchmark-results { top: 180px !important; }
+		}
+	</style>
 	<script src="./stress-test-3D.ts" type="module" defer></script>
 </head>
 <body>
