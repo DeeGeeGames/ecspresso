@@ -385,7 +385,7 @@ class EntityManager<ComponentTypes> {
 		changeThreshold?: number,
 		parentHas?: ReadonlyArray<keyof ComponentTypes>,
 		changedIdx?: ReadonlyArray<number>,
-	): Array<FilteredEntity<ComponentTypes, WithComponents extends never ? never : WithComponents, WithoutComponents extends never ? never : WithoutComponents>> {
+	): Array<FilteredEntity<ComponentTypes, WithComponents, WithoutComponents>> {
 		return this.getEntitiesWithQueryInto([], required, excluded, changed, changeThreshold, parentHas, changedIdx);
 	}
 
@@ -401,14 +401,14 @@ class EntityManager<ComponentTypes> {
 		WithComponents extends keyof ComponentTypes = never,
 		WithoutComponents extends keyof ComponentTypes = never
 	>(
-		output: Array<FilteredEntity<ComponentTypes, WithComponents extends never ? never : WithComponents, WithoutComponents extends never ? never : WithoutComponents>>,
+		output: Array<FilteredEntity<ComponentTypes, WithComponents, WithoutComponents>>,
 		required: ReadonlyArray<WithComponents> = [],
 		excluded: ReadonlyArray<WithoutComponents> = [],
 		changed?: ReadonlyArray<keyof ComponentTypes>,
 		changeThreshold?: number,
 		parentHas?: ReadonlyArray<keyof ComponentTypes>,
 		changedIdx?: ReadonlyArray<number>,
-	): Array<FilteredEntity<ComponentTypes, WithComponents extends never ? never : WithComponents, WithoutComponents extends never ? never : WithoutComponents>> {
+	): Array<FilteredEntity<ComponentTypes, WithComponents, WithoutComponents>> {
 		output.length = 0;
 		const counts = this[frameCounts];
 		if (counts) counts.queries++;
@@ -429,7 +429,7 @@ class EntityManager<ComponentTypes> {
 
 		// Runtime query filtering guarantees WithComponents/WithoutComponents constraints,
 		// but TypeScript can't narrow Entity<CT> to FilteredEntity from imperative logic.
-		type ResultEntry = FilteredEntity<ComponentTypes, WithComponents extends never ? never : WithComponents, WithoutComponents extends never ? never : WithoutComponents>;
+		type ResultEntry = FilteredEntity<ComponentTypes, WithComponents, WithoutComponents>;
 
 		// Empty static shape: walk all entities. Cheaper than maintaining a
 		// cache that mirrors the entity set.
