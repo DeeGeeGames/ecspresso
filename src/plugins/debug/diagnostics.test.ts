@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'bun:test';
-import ECSpresso from '../../ecspresso';
+import ECSpresso, { defineSystemRef } from '../../index';
 import type { WorldConfigFrom } from '../../type-utils';
 import {
 	createDiagnosticsPlugin,
@@ -240,6 +240,7 @@ describe('Diagnostics Plugin', () => {
 		await ecs.initialize();
 
 		expect(ecs.getSystemsInGroup('debug')).toContain('diagnostics-collect');
+		// @ts-expect-error The custom group replaces the default at compile time and at runtime.
 		expect(ecs.getSystemsInGroup('diagnostics')).not.toContain('diagnostics-collect');
 	});
 
@@ -357,10 +358,11 @@ test('failed frames do not publish or leak counts across reset or worlds', async
 
 test('collection follows resource replacement and reports the phase that actually ran', async () => {
 	const world = ECSpresso.create().withPlugin(createDiagnosticsPlugin()).withFixedTimestep(1 / 8).build();
+	const move = defineSystemRef('move');
 	world.addSystem('reschedule').inPhase('preUpdate').setProcess(({ ecs }) => {
-		ecs.updateSystemPhase('move', 'render');
+		ecs.updateSystemPhase(move, 'render');
 	});
-	world.addSystem('move').inPhase('fixedUpdate').setProcess(() => {});
+	world.addSystem(move).inPhase('fixedUpdate').setProcess(() => {});
 	await world.initialize();
 	const original = world.getResource('diagnostics');
 	world.updateResource('diagnostics', data => ({ ...data }));

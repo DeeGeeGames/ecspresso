@@ -1,5 +1,6 @@
 import { createTimer } from 'ecspresso/plugins/scripting/timers';
 import type { Game } from '../game';
+import { gameplay } from '../groups';
 import type { AppEvents } from '../types';
 import { spawnEnemyFormation } from '../utils';
 
@@ -42,24 +43,24 @@ export default function registerGameLogic(world: Game): void {
 			gameStart({ ecs }) {
 				const gameState = ecs.getResource('gameState');
 				gameState.status = 'playing';
-				ecs.enableSystemGroup('gameplay');
+				ecs.enableSystemGroup(gameplay);
 
 				startEnemyWave(ecs);
 			},
 
 			gamePause({ ecs }) {
 				ecs.getResource('gameState').status = 'paused';
-				ecs.disableSystemGroup('gameplay');
+				ecs.disableSystemGroup(gameplay);
 			},
 
 			gameResume({ ecs }) {
 				ecs.getResource('gameState').status = 'playing';
-				ecs.enableSystemGroup('gameplay');
+				ecs.enableSystemGroup(gameplay);
 			},
 
 			gameOver({ ecs }) {
 				ecs.getResource('gameState').status = 'gameOver';
-				ecs.disableSystemGroup('gameplay');
+				ecs.disableSystemGroup(gameplay);
 			},
 
 			levelComplete({ ecs }) {
@@ -115,7 +116,7 @@ export default function registerGameLogic(world: Game): void {
 			},
 		});
 	world.addSystem('enemy-controller')
-		.inGroup('gameplay')
+		.inGroup(gameplay)
 		.addQuery('enemies', { with: ['enemy', 'worldTransform'] })
 		.withResources(['gameState', 'enemyMovementState', 'bounds', 'score'])
 		.setProcess(
@@ -179,7 +180,7 @@ export default function registerGameLogic(world: Game): void {
 			},
 		);
 	world.addSystem('player-input')
-		.inGroup('gameplay')
+		.inGroup(gameplay)
 		.inPhase('preUpdate')
 		.withResources(['inputState', 'config'])
 		.setProcessEach(

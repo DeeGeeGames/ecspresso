@@ -1,6 +1,9 @@
 import type ECSpresso from './ecspresso';
 import type { SystemPhase } from './types';
-import type { SystemDefaults } from './system-registrar';
+import type { SystemRef } from './system-ref';
+import type { SystemGroup } from './system-group-ref';
+import type { NewSystemBuilder } from './system-builder';
+import type { SystemRegistrar, SystemDefaults } from './system-registrar';
 import type { CleanupControl } from './cleanup-control';
 import type {
 	WorldConfig,
@@ -26,6 +29,15 @@ export type PluginCleanup =
 	| ((cleanup: CleanupControl) => Promise<void>);
 export type PluginCleanupRegistrar = (fn: PluginCleanup) => void;
 
+type NamesOrString<T extends SystemGroup> = T | ([T] extends [never] ? string : never);
+
+/** Within an installer, declared name sets also check the registrations they describe. */
+interface InstallerWorld<Cfg extends WorldConfig, L extends string, G extends SystemGroup, Q extends string>
+	extends ECSpresso<Cfg, L, Extract<G, string>, string, Q> {
+	addSystem(label: L | SystemRef): NewSystemBuilder<Cfg, this, G>;
+	systemScope(defaults: SystemDefaults<Cfg>): SystemRegistrar<Cfg, L, G, this>;
+}
+
 /**
  * Plugin interface for ECSpresso. A plugin is a plain object with an `install`
  * function that configures a world directly, plus phantom properties for
@@ -47,7 +59,9 @@ export interface Plugin<
 	readonly id: string;
 	/** Runtime providers that must stay installed for this plugin. */
 	readonly dependencies?: readonly string[];
-	readonly install: (world: ECSpresso<MergeConfigs<Cfg, Requires>>, onCleanup: PluginCleanupRegistrar) => void;
+	readonly install: (world: InstallerWorld<
+		MergeConfigs<Cfg, Requires>, NamesOrString<Labels>, NamesOrString<Groups>, NamesOrString<ReactiveQueryNames>
+	>, onCleanup: PluginCleanupRegistrar) => void;
 	/**
 	 * Default system configuration applied to every `world.addSystem(...)` call
 	 * made inside the plugin's install function. Explicit per-system calls
@@ -68,9 +82,9 @@ export interface Plugin<
  * Common configuration options shared by most plugins.
  * Plugin-specific options interfaces extend this with additional fields.
  */
-export interface BasePluginOptions<G extends string = string> {
-	/** System group name for all systems registered by this plugin */
-	systemGroup?: G;
+export interface BasePluginOptions<G extends SystemGroup | undefined = SystemGroup> {
+	/** System group name or shared reference for this plugin’s systems */
+	systemGroup?: G | undefined;
 	/** Priority for the plugin's primary system (default varies per plugin) */
 	priority?: number;
 	/** Execution phase for the plugin's primary system */
@@ -80,7 +94,8 @@ export interface BasePluginOptions<G extends string = string> {
 /**
  * Fluent builder for defining plugins. Mirrors `ECSpressoBuilder`'s
  * type-accumulator pattern: each `.withXxx<T>()` call threads `T` into the
- * appropriate WorldConfig slot at the type level, with no runtime cost.
+ * appropriate WorldConfig slot at the type level. Name declarations infer
+ * string unions from the values reused during installation.
  *
  * Terminal call is `.install(fn)` which returns the finalized `Plugin<...>`.
  *
@@ -99,7 +114,7 @@ export class PluginBuilder<
 	Cfg extends WorldConfig = EmptyConfig,
 	Requires extends WorldConfig = EmptyConfig,
 	Labels extends string = never,
-	Groups extends string = never,
+	Groups extends SystemGroup = never,
 	AssetGroupNames extends string = never,
 	ReactiveQueryNames extends string = never,
 > {
@@ -231,11 +246,8 @@ export class PluginBuilder<
 		>;
 	}
 
-	/**
-	 * Declare system labels this plugin registers.
-	 * Pure type-level operation with no runtime cost.
-	 */
-	withLabels<L extends string>(): PluginBuilder<
+	/** Use the same system labels here and in the installer for checked string controls. */
+	withLabels<L extends string = never>(..._labels: readonly L[]): PluginBuilder<
 		Cfg,
 		Requires,
 		Labels | L,
@@ -243,36 +255,22 @@ export class PluginBuilder<
 		AssetGroupNames,
 		ReactiveQueryNames
 	> {
-		return this as unknown as PluginBuilder<
-			Cfg,
-			Requires,
-			Labels | L,
-			Groups,
-			AssetGroupNames,
-			ReactiveQueryNames
-		>;
+		return this;
 	}
 
-	/**
-	 * Declare system groups this plugin uses.
-	 * Pure type-level operation with no runtime cost.
-	 */
-	withGroups<G extends string>(): PluginBuilder<
+	/** Use the same group names here and in the installer for checked string controls. */
+	withGroups<
+		G extends SystemGroup = never,
+		const Values extends readonly (SystemGroup | undefined)[] = readonly G[],
+	>(..._groups: Values): PluginBuilder<
 		Cfg,
 		Requires,
 		Labels,
-		Groups | G,
+		Groups | NonNullable<Values[number]>,
 		AssetGroupNames,
 		ReactiveQueryNames
 	> {
-		return this as unknown as PluginBuilder<
-			Cfg,
-			Requires,
-			Labels,
-			Groups | G,
-			AssetGroupNames,
-			ReactiveQueryNames
-		>;
+		return this;
 	}
 
 	/**
@@ -297,11 +295,8 @@ export class PluginBuilder<
 		>;
 	}
 
-	/**
-	 * Declare reactive query names this plugin registers.
-	 * Pure type-level operation with no runtime cost.
-	 */
-	withReactiveQueryNames<N extends string>(): PluginBuilder<
+	/** Use the same reactive query names here and in the installer for checked string controls. */
+	withReactiveQueryNames<N extends string = never>(..._names: readonly N[]): PluginBuilder<
 		Cfg,
 		Requires,
 		Labels,
@@ -309,14 +304,7 @@ export class PluginBuilder<
 		AssetGroupNames,
 		ReactiveQueryNames | N
 	> {
-		return this as unknown as PluginBuilder<
-			Cfg,
-			Requires,
-			Labels,
-			Groups,
-			AssetGroupNames,
-			ReactiveQueryNames | N
-		>;
+		return this;
 	}
 
 	/**
@@ -351,16 +339,19 @@ export class PluginBuilder<
 	 * `Plugin<...>` object. The install function receives a world typed as
 	 * `ECSpresso<MergeConfigs<Cfg, Requires>>` — meaning it can use both the
 	 * types this plugin provides and the types it declared via `.requires<>()`.
+	 * NoInfer keeps a surrounding withPlugin call from widening inferred groups.
 	 */
 	install(
-		install: (world: ECSpresso<MergeConfigs<Cfg, Requires>>, onCleanup: PluginCleanupRegistrar) => void
-	): Plugin<Cfg, Requires, Labels, Groups, AssetGroupNames, ReactiveQueryNames> {
+		install: (world: InstallerWorld<
+			MergeConfigs<Cfg, Requires>, NamesOrString<Labels>, NamesOrString<Groups>, NamesOrString<ReactiveQueryNames>
+		>, onCleanup: PluginCleanupRegistrar) => void
+	): Plugin<Cfg, Requires, Labels, NoInfer<Extract<Groups, string>>, AssetGroupNames, ReactiveQueryNames> {
 		return {
 			id: this._id,
 			...(this._dependencies.length ? { dependencies: this._dependencies } : {}),
 			install,
 			...(this._systemDefaults ? { systemDefaults: this._systemDefaults } : {}),
-		} as Plugin<Cfg, Requires, Labels, Groups, AssetGroupNames, ReactiveQueryNames>;
+		};
 	}
 }
 

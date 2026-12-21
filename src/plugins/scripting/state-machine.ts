@@ -8,6 +8,7 @@
  * One system processes all state machine entities each tick.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { BaseWorld } from 'ecspresso';
 
@@ -116,10 +117,12 @@ export const stateMachineSystems = Object.freeze({
 	update: defineSystemRef('scripting.state-machine.update'),
 });
 
+const defaultGroup = 'stateMachine';
+
 /**
  * Configuration options for the state machine plugin.
  */
-export interface StateMachinePluginOptions<G extends string = 'stateMachine'> extends BasePluginOptions<G>, SystemOrderingOptions {}
+export interface StateMachinePluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {}
 
 // ==================== Helper Functions ====================
 
@@ -316,6 +319,8 @@ export function createStateMachineHelpers<W extends BaseWorld<StateMachineCompon
 
 // ==================== Plugin Factory ====================
 
+const systemLabel = 'state-machine-update';
+
 /**
  * Create a state machine plugin for ECSpresso.
  *
@@ -351,11 +356,12 @@ export function createStateMachineHelpers<W extends BaseWorld<StateMachineCompon
  * });
  * ```
  */
-export function createStateMachinePlugin<S extends string = string, G extends string = 'stateMachine'>(
-	options?: StateMachinePluginOptions<G>,
+export function createStateMachinePlugin<S extends string = string, const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<StateMachinePluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'stateMachine',
 		priority = 0,
 		phase = 'update',
 	} = options ?? {};
@@ -363,11 +369,11 @@ export function createStateMachinePlugin<S extends string = string, G extends st
 	return definePlugin('stateMachine')
 		.withComponentTypes<StateMachineComponentTypes<S>>()
 		.withEventTypes<StateMachineEventTypes<S>>()
-		.withLabels<'state-machine-update'>()
-		.withGroups<G>()
+		.withLabels(systemLabel)
+		.withGroups(systemGroup)
 		.install((world) => {
 			world
-				.addSystem('state-machine-update')
+				.addSystem(systemLabel)
 				.withRef(stateMachineSystems.update)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])

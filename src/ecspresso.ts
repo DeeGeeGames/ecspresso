@@ -1,3 +1,4 @@
+import { assertSystemGroup, type SystemGroupRef } from './system-group-ref';
 import { beginFrame, frameCounts, recordSystem, type DiagnosticsFrame, type FrameWork } from './frame-diagnostics';
 import EntityManager from "./entity-manager";
 import EventBus from "./event-bus";
@@ -5,6 +6,7 @@ import ResourceManager, { type ResourceFactoryWithDeps, type ResourceDirectValue
 import AssetManager from "./asset-manager";
 import ScreenManager from "./screen-manager";
 import ReactiveQueryManager, { type ReactiveQueryDefinition } from "./reactive-query-manager";
+import { assertReactiveQueryRef, type ReactiveQueryRef } from './reactive-query-ref';
 import CommandBuffer from "./command-buffer";
 import type { System, SystemPhase, FilteredEntity, Entity, QueryDefinition, RemoveEntityOptions, HierarchyEntry, HierarchyIteratorOptions } from "./types";
 import type { Plugin } from "./plugin";
@@ -13,7 +15,8 @@ import {
 	type SystemDefaults,
 	type SystemRegistrar,
 } from "./system-registrar";
-import { SystemBuilder, isProcessEachQuery } from "./system-builder";
+import { SystemBuilder, isProcessEachQuery, type NewSystemBuilder } from "./system-builder";
+import { assertSystemRef, type SystemRef } from './system-ref';
 import { buildSystemSchedule } from './system-schedule';
 import { checkRequiredCycle } from "./utils/check-required-cycle";
 import { version } from "../package.json";
@@ -148,7 +151,7 @@ export default class ECSpresso<
 	private readonly _removingPlugins = new Map<string, { owner: Installation<Cfg>; completion: Promise<void> }>();
 	private readonly _owners = new WeakMap<object, Installation<Cfg>>();
 	private readonly _resourceOwners = new Map<keyof Cfg['resources'], Installation<Cfg>>();
-	private readonly _queryOwners = new Map<string, Installation<Cfg>>();
+	private readonly _queryOwners = new Map<string | ReactiveQueryRef, Installation<Cfg>>();
 	/** Set for one synchronous registration call, never across an await. */
 	private _registering?: Installation<Cfg>;
 	/** Entity IDs scoped to a specific screen — removed on that screen's exit */
@@ -163,7 +166,7 @@ export default class ECSpresso<
 	 */
 	private _activeScopeHint: (keyof Cfg['screens'] & string) | null = null;
 	/** Disabled system groups */
-	private _disabledGroups: Set<string> = new Set();
+	private _disabledGroups = new Set<string | SystemGroupRef>();
 	/** Asset manager for loading and accessing assets */
 	private _assetManager: AssetManager<Cfg['assets']> | null = null;
 	/** Screen manager for state/screen transitions */
@@ -287,6 +290,7 @@ export default class ECSpresso<
 		currentScreen: (keyof Cfg['screens'] & string) | null = this._getCurrentScreen(),
 	): boolean {
 		if (system.groups?.some(group => this._disabledGroups.has(group))) return false;
+		if (system.groupRefs?.some(ref => this._disabledGroups.has(ref))) return false;
 		if (system.inScreens?.length && (currentScreen === null || !system.inScreens.includes(currentScreen))) return false;
 		if (system.excludeScreens?.length && currentScreen !== null && system.excludeScreens.includes(currentScreen)) return false;
 		if (!system.requiredAssets?.length || !this._assetManager) return true;
@@ -384,11 +388,10 @@ export default class ECSpresso<
 	/**
 		* Adds a system directly to this ECSpresso instance.
 		* The system is registered when initialize() or update() is next called.
-		* @param label Unique name to identify the system
+		* @param label A system label or a reference to bind using its name as the label.
 		* @returns A SystemBuilder instance for method chaining
 	*/
-	addSystem(label: string): SystemBuilder<Cfg> {
-		this._assertActive('register a system');
+	addSystem(label: string | SystemRef): NewSystemBuilder<Cfg, this> {
 		return this._createSystemBuilder(label, this._registering?.defaults);
 	}
 
@@ -396,7 +399,7 @@ export default class ECSpresso<
 	 * Create a narrow capability for registering systems with snapshotted
 	 * shared defaults.
 	 */
-	systemScope(defaults: SystemDefaults<Cfg>): SystemRegistrar<Cfg> {
+	systemScope(defaults: SystemDefaults<Cfg>): SystemRegistrar<Cfg, string, string, this> {
 		this._assertActive('create a system scope');
 		const capturedDefaults = copySystemDefaults(defaults);
 		const owner = this._registering;
@@ -407,13 +410,15 @@ export default class ECSpresso<
 	}
 
 	private _createSystemBuilder(
-		label: string,
+		label: string | SystemRef,
 		defaults?: SystemDefaults<Cfg>,
 		owner = this._registering,
-	): SystemBuilder<Cfg> {
+	): NewSystemBuilder<Cfg, this> {
 		this._assertActive('register a system');
-		const builder = new SystemBuilder<Cfg>(label, defaults);
 		if (owner?.closing) throw new Error(`Plugin '${owner.id}' is closing`);
+		if (typeof label !== 'string') assertSystemRef(label);
+		const builder = new SystemBuilder<Cfg, {}, string, never, never, {}, string, this>(typeof label === 'string' ? label : label.name, defaults);
+		if (typeof label !== 'string') builder.withRef(label);
 		const finalize = () => {
 			const system = builder._createSystemObject();
 			if (owner) this._owners.set(system, owner);
@@ -874,15 +879,30 @@ export default class ECSpresso<
 		this._scheduleDirty = false;
 	}
 
+	/** Phase changes and removal may repair an invalid schedule. In that case
+	 * validate the proposed schedule, but never guess between duplicate bindings. */
+	private _findSystem(target: Labels | SystemRef, validateSchedule: boolean) {
+		if (typeof target !== 'string') assertSystemRef(target);
+		this._finalizePendingBuilders(validateSchedule);
+		if (typeof target === 'string') return this._systems.find(system => system.label === target);
+
+		let match: (typeof this._systems)[number] | undefined;
+		for (const system of this._systems) {
+			if (system.ref !== target) continue;
+			if (match) throw new Error(`System reference "${target.name}" is bound to both "${match.label}" and "${system.label}".`);
+			match = system;
+		}
+		return match;
+	}
+
 	/**
 		* Update the priority of a system
-		* @param label The unique label of the system to update
+		* @param target A system label or the bound reference
 		* @param priority The new priority among eligible systems (higher first)
 		* @returns true if the system was found and updated, false otherwise
 	*/
-	updateSystemPriority(label: Labels, priority: number): boolean {
-		this._finalizePendingBuilders();
-		const system = this._systems.find(system => system.label === label);
+	updateSystemPriority(target: Labels | SystemRef, priority: number): boolean {
+		const system = this._findSystem(target, true);
 		if (!system) return false;
 
 		// Set the new priority
@@ -896,13 +916,12 @@ export default class ECSpresso<
 
 	/**
 	 * Move a system to a different execution phase at runtime.
-	 * @param label The unique label of the system to move
+	 * @param target A system label or the bound reference
 	 * @param phase The target phase
 	 * @returns true if the system was found and updated, false otherwise
 	 */
-	updateSystemPhase(label: Labels, phase: SystemPhase): boolean {
-		this._finalizePendingBuilders(false);
-		const system = this._systems.find(system => system.label === label);
+	updateSystemPhase(target: Labels | SystemRef, phase: SystemPhase): boolean {
+		const system = this._findSystem(target, false);
 		if (!system) return false;
 
 		buildSystemSchedule(this._systems.map(current => current === system ? { ...current, phase } : current));
@@ -933,54 +952,55 @@ export default class ECSpresso<
 
 	/**
 	 * Disable a system group. Systems in this group will be skipped during update().
-	 * @param groupName The name of the group to disable
+	 * @param groupName The name or reference of the group to disable
 	 */
-	disableSystemGroup(groupName: Groups): void {
+	disableSystemGroup(groupName: Groups | SystemGroupRef): void {
+		assertSystemGroup(groupName);
 		this._disabledGroups.add(groupName);
 	}
 
 	/**
 	 * Enable a system group. Systems in this group will run during update().
-	 * @param groupName The name of the group to enable
+	 * @param groupName The name or reference of the group to enable
 	 */
-	enableSystemGroup(groupName: Groups): void {
+	enableSystemGroup(groupName: Groups | SystemGroupRef): void {
+		assertSystemGroup(groupName);
 		this._disabledGroups.delete(groupName);
 	}
 
 	/**
 	 * Check if a system group is enabled.
-	 * @param groupName The name of the group to check
+	 * @param groupName The name or reference of the group to check
 	 * @returns true if the group is enabled (or doesn't exist), false if disabled
 	 */
-	isSystemGroupEnabled(groupName: Groups): boolean {
+	isSystemGroupEnabled(groupName: Groups | SystemGroupRef): boolean {
+		assertSystemGroup(groupName);
 		return !this._disabledGroups.has(groupName);
 	}
 
 	/**
 	 * Get all system labels that belong to a specific group.
-	 * @param groupName The name of the group
+	 * @param groupName The name or reference of the group
 	 * @returns Array of system labels in the group
 	 */
-	getSystemsInGroup(groupName: Groups): string[] {
+	getSystemsInGroup(groupName: Groups | SystemGroupRef): string[] {
+		assertSystemGroup(groupName);
 		this._finalizePendingBuilders();
 		return this._systems
-			.filter(system => system.groups?.includes(groupName))
+			.filter(system => typeof groupName === 'string'
+				? system.groups?.includes(groupName)
+				: system.groupRefs?.includes(groupName))
 			.map(system => system.label);
 	}
 
 	/**
-		* Remove a system by its label
+		* Remove a system by label or reference
 		* Calls the system's onDetach method with this ECSpresso instance if defined
-		* @param label The unique label of the system to remove
+		* @param target A system label or the bound reference
 		* @returns true if the system was found and removed, false otherwise
 	*/
-	removeSystem(label: Labels): boolean {
-		this._finalizePendingBuilders(false);
-		const index = this._systems.findIndex(system => system.label === label);
-		if (index === -1) return false;
-
-		const system = this._systems[index];
-		// This should never happen since we just found the system by index
+	removeSystem(target: Labels | SystemRef): boolean {
+		const system = this._findSystem(target, false);
 		if (!system) return false;
 
 		// Validate before detach, unsubscribe, or removing tracking state.
@@ -1379,8 +1399,8 @@ export default class ECSpresso<
 		key: K,
 		resource:
 			| Cfg['resources'][K]
-			| ((ecs: ECSpresso<Cfg>) => Cfg['resources'][K] | Promise<Cfg['resources'][K]>)
-			| ResourceFactoryWithDeps<Cfg['resources'][K], ECSpresso<Cfg>, keyof Cfg['resources'] & string>
+			| ((ecs: ECSpresso<Cfg, Labels, Groups, AssetGroupNames, ReactiveQueryNames>) => Cfg['resources'][K] | Promise<Cfg['resources'][K]>)
+			| ResourceFactoryWithDeps<Cfg['resources'][K], ECSpresso<Cfg, Labels, Groups, AssetGroupNames, ReactiveQueryNames>, keyof Cfg['resources'] & string>
 			| ResourceDirectValue<Cfg['resources'][K]>
 	): this {
 		this._assertActive('register a resource');
@@ -2142,7 +2162,8 @@ export default class ECSpresso<
 
 	/**
 	 * Add a reactive query that triggers callbacks when entities enter/exit the query match.
-	 * @param name Unique name for the query
+	 * Each reference can have one active binding in this world. Remove it before rebinding.
+	 * @param key Query name or an identity from defineReactiveQueryRef()
 	 * @param definition Query definition with with/without arrays and onEnter/onExit callbacks
 	 */
 	addReactiveQuery<
@@ -2150,31 +2171,37 @@ export default class ECSpresso<
 		WithoutComponents extends keyof Cfg['components'] = never,
 		OptionalComponents extends keyof Cfg['components'] = never,
 	>(
-		name: ReactiveQueryNames,
-		definition: ReactiveQueryDefinition<Cfg, WithComponents, WithoutComponents, OptionalComponents>
+		key: ReactiveQueryNames | ReactiveQueryRef,
+		definition: ReactiveQueryDefinition<Cfg, WithComponents, WithoutComponents, OptionalComponents, ECSpresso<Cfg, Labels, Groups, AssetGroupNames, ReactiveQueryNames>>
 	): void {
 		this._assertActive('register a reactive query');
+		if (typeof key !== 'string') assertReactiveQueryRef(key);
 		const owner = this._registering;
+		// Only direct string registrations may replace an existing query.
+		if ((owner || typeof key !== 'string') && this._reactiveQueryManager.hasQuery(key)) {
+			const name = typeof key === 'string' ? key : key.name;
+			throw new Error(`Reactive query '${name}' already registered`);
+		}
 		if (owner) {
-			if (this._reactiveQueryManager.hasQuery(name)) throw new Error(`Reactive query '${name}' already registered`);
-			this._queryOwners.set(name, owner);
+			this._queryOwners.set(key, owner);
 			owner.disconnect.push(() => {
-				if (this._queryOwners.get(name) === owner) this.removeReactiveQuery(name);
+				if (this._queryOwners.get(key) === owner) this.removeReactiveQuery(key);
 			});
 		} else {
-			this._queryOwners.delete(name);
+			this._queryOwners.delete(key);
 		}
-		this._reactiveQueryManager.addQuery(name, definition);
+		this._reactiveQueryManager.addQuery(key, definition);
 	}
 
 	/**
-	 * Remove a reactive query by name.
-	 * @param name Name of the query to remove
+	 * Remove a reactive query by name or its original reference.
+	 * @param key Name or reference used for registration
 	 * @returns true if the query existed and was removed, false otherwise
 	 */
-	removeReactiveQuery(name: ReactiveQueryNames): boolean {
-		this._queryOwners.delete(name);
-		return this._reactiveQueryManager.removeQuery(name);
+	removeReactiveQuery(key: ReactiveQueryNames | ReactiveQueryRef): boolean {
+		if (typeof key !== 'string') assertReactiveQueryRef(key);
+		this._queryOwners.delete(key);
+		return this._reactiveQueryManager.removeQuery(key);
 	}
 
 	// ==================== Event Convenience Methods ====================
@@ -2212,7 +2239,7 @@ export default class ECSpresso<
 	 * @returns An unsubscribe function to remove the hook
 	 */
 	onPostUpdate(
-		callback: (ctx: { ecs: ECSpresso<Cfg>; dt: number }) => void
+		callback: (ctx: { ecs: ECSpresso<Cfg, Labels, Groups, AssetGroupNames, ReactiveQueryNames>; dt: number }) => void
 	): () => void {
 		this._assertActive('register a post-update hook');
 		this._postUpdateHooks.push(callback);
@@ -2446,7 +2473,7 @@ export default class ECSpresso<
 		name: K,
 		handler: (ctx: {
 			config: Cfg['screens'][K] extends ScreenDefinition<infer C, any> ? C : never;
-			ecs: ECSpresso<Cfg>;
+			ecs: ECSpresso<Cfg, Labels, Groups, AssetGroupNames, ReactiveQueryNames>;
 		}) => void,
 	): () => void {
 		const bus = this._eventBus as unknown as EventBus<ScreenEvents<keyof Cfg['screens'] & string>>;
@@ -2477,7 +2504,7 @@ export default class ECSpresso<
 		handler: (ctx: {
 			config: Cfg['screens'][K] extends ScreenDefinition<infer C, any> ? C : never;
 			state: Cfg['screens'][K] extends ScreenDefinition<any, infer S> ? S : never;
-			ecs: ECSpresso<Cfg>;
+			ecs: ECSpresso<Cfg, Labels, Groups, AssetGroupNames, ReactiveQueryNames>;
 		}) => void,
 	): () => void {
 		const bus = this._eventBus as unknown as EventBus<ScreenEvents<keyof Cfg['screens'] & string>>;
@@ -2501,7 +2528,7 @@ export default class ECSpresso<
 	 */
 	onScreenExit<K extends keyof Cfg['screens'] & string>(
 		name: K,
-		handler: (ctx: { ecs: ECSpresso<Cfg> }) => void,
+		handler: (ctx: { ecs: ECSpresso<Cfg, Labels, Groups, AssetGroupNames, ReactiveQueryNames> }) => void,
 	): () => void {
 		const bus = this._eventBus as unknown as EventBus<ScreenEvents<keyof Cfg['screens'] & string>>;
 		return bus.subscribe('screenExit', (data) => {

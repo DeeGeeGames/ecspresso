@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test';
+import { gameplay } from '../groups';
 import collisionLayers from '../collision-layers';
 import registerCombat from './combat-plugin';
 
@@ -78,12 +79,12 @@ test('simultaneous deaths are idempotent and gameplay timers pause', async () =>
 
 		expect(game.getResource('gameState').lives).toBe(2);
 		expect(game.getEntitiesWithQuery(['timers'])).toHaveLength(1);
-		game.disableSystemGroup('gameplay');
+		game.disableSystemGroup(gameplay);
 		game.update(2);
 		expect(game.getResource('gameState').playerDeathPending).toBe(true);
 		expect(game.getEntitiesWithQuery(['timers'])).toHaveLength(1);
 
-		game.enableSystemGroup('gameplay');
+		game.enableSystemGroup(gameplay);
 		game.update(1);
 		expect(game.getResource('gameState').playerDeathPending).toBe(false);
 		expect(game.getEntitiesWithQuery(['enemy'])).toHaveLength(0);

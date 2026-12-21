@@ -6,6 +6,7 @@
  * Supports AABB3D and sphere colliders.
  */
 
+import { systemGroupFor, type GroupOption, type RequiredGroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { Transform3DWorldConfig } from '../spatial/transform3D';
 import {
@@ -81,10 +82,12 @@ export const collision3DSystems = Object.freeze({
 	detect: defineSystemRef('physics.collision3D.detect'),
 });
 
+const defaultGroup = 'physics';
+
 /**
  * Configuration options for the collision3D plugin.
  */
-export interface Collision3DPluginOptions<G extends string = 'physics'> extends BasePluginOptions<G>, SystemOrderingOptions {}
+export interface Collision3DPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {}
 
 // ==================== Helper Functions ====================
 
@@ -150,6 +153,8 @@ function onCollisionDetected3D<L extends string>(
 
 // ==================== Plugin Factory ====================
 
+const systemLabel = 'collision3D-detection';
+
 /**
  * Create a 3D collision plugin for ECSpresso.
  *
@@ -172,11 +177,12 @@ function onCollisionDetected3D<L extends string>(
  * });
  * ```
  */
-export function createCollision3DPlugin<L extends string, G extends string = 'physics'>(
-	options: Collision3DPluginOptions<G> & { layers: LayerFactories<Record<L, readonly string[]>> },
+export function createCollision3DPlugin<L extends string, const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: RequiredGroupOptions<Collision3DPluginOptions<G> & { layers: LayerFactories<Record<L, readonly string[]>> }, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'physics',
 		priority = 0,
 		phase = 'postUpdate',
 	} = options;
@@ -184,8 +190,8 @@ export function createCollision3DPlugin<L extends string, G extends string = 'ph
 	return definePlugin('collision3D')
 		.withComponentTypes<Collision3DComponentTypes<L>>()
 		.withEventTypes<Collision3DEventTypes<L>>()
-		.withLabels<'collision3D-detection'>()
-		.withGroups<G>()
+		.withLabels(systemLabel)
+		.withGroups(systemGroup)
 		.requires<Transform3DWorldConfig>()
 		.install((world) => {
 			// Grow-only pool of BaseColliderInfo3D slots reused across frames.
@@ -220,7 +226,7 @@ export function createCollision3DPlugin<L extends string, G extends string = 'ph
 			};
 
 			world
-				.addSystem('collision3D-detection')
+				.addSystem(systemLabel)
 				.withRef(collision3DSystems.detect)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])

@@ -6,6 +6,7 @@
  * and asset manager integration.
  */
 
+import { systemGroupFor, type GroupOption, type RequiredGroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { AssetsOfWorld, AnyECSpresso, ChannelOfWorld } from 'ecspresso';
 import type { Howl } from 'howler';
@@ -198,10 +199,12 @@ export const audioSystems = Object.freeze({
 	sync: defineSystemRef('audio.audio.sync'),
 });
 
+const defaultGroup = 'audio';
+
 /**
  * Configuration options for the audio plugin.
  */
-export interface AudioPluginOptions<Ch extends string, G extends string = 'audio'> extends BasePluginOptions<G>, SystemOrderingOptions {
+export interface AudioPluginOptions<Ch extends string, G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {
 	/** Channel definitions from defineAudioChannels */
 	channels: Readonly<Record<Ch, AudioChannelConfig>>;
 }
@@ -310,6 +313,10 @@ interface MusicEntry<Ch extends string> {
 
 // ==================== Plugin Factory ====================
 
+const systemLabel = 'audio-sync';
+
+const queryName = 'audio-sources';
+
 /**
  * Create an audio plugin for ECSpresso.
  *
@@ -340,12 +347,13 @@ interface MusicEntry<Ch extends string> {
  * audio.play('explosion', { channel: 'sfx' });
  * ```
  */
-export function createAudioPlugin<Ch extends string, G extends string = 'audio'>(
-	options: AudioPluginOptions<Ch, G>
+export function createAudioPlugin<Ch extends string, const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: RequiredGroupOptions<AudioPluginOptions<Ch, G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
 		channels: channelDefs,
-		systemGroup = 'audio',
 		priority = 0,
 		phase = 'update',
 	} = options;
@@ -354,9 +362,9 @@ export function createAudioPlugin<Ch extends string, G extends string = 'audio'>
 		.withComponentTypes<AudioComponentTypes<Ch>>()
 		.withEventTypes<AudioEventTypes<Ch>>()
 		.withResourceTypes<AudioResourceTypes<Ch>>()
-		.withLabels<'audio-sync'>()
-		.withGroups<G>()
-		.withReactiveQueryNames<'audio-sources'>()
+		.withLabels(systemLabel)
+		.withGroups(systemGroup)
+		.withReactiveQueryNames(queryName)
 		.install((world) => {
 			// Closure state
 			const channelVolumes = new Map<Ch, number>();
@@ -580,7 +588,7 @@ export function createAudioPlugin<Ch extends string, G extends string = 'audio'>
 			});
 
 			world
-				.addSystem('audio-sync')
+				.addSystem(systemLabel)
 				.withRef(audioSystems.sync)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])
@@ -597,7 +605,7 @@ export function createAudioPlugin<Ch extends string, G extends string = 'audio'>
 					}
 
 					// Register reactive query for audioSource components
-					ecs.addReactiveQuery('audio-sources', {
+					ecs.addReactiveQuery(queryName, {
 						with: ['audioSource'],
 						onEnter: ({ entity }) => {
 							const source = entity.components.audioSource;

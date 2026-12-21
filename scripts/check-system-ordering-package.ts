@@ -10,18 +10,21 @@ const packageDirectory = resolve(import.meta.dir, '..');
 const consumerFile = join(consumerDirectory, 'consumer.mjs');
 const consumerSource = `
 import assert from 'node:assert/strict';
-import ECSpresso, { defineSystemRef } from 'ecspresso';
+import ECSpresso, { defineReactiveQueryRef, defineSystemGroupRef, defineSystemRef } from 'ecspresso';
 import { createTimerPlugin, createTimer, timerSystems } from 'ecspresso/plugins/scripting/timers';
 import { createCoroutinePlugin, coroutineSystems } from 'ecspresso/plugins/scripting/coroutine';
 import { createTransformPlugin, createTransform } from 'ecspresso/plugins/spatial/transform';
 import { createCollisionPlugin, defineCollisionLayers, createCollisionLayer } from 'ecspresso/plugins/physics/collision';
 import { createSpatialIndexPlugin, spatialIndexSystems } from 'ecspresso/plugins/spatial/spatial-index';
 import { createDetectionPlugin, detectionSystems } from 'ecspresso/plugins/ai/detection';
+import { createIsoProjectionPlugin, isoProjectionSystems } from 'ecspresso/plugins/isometric/projection';
+import { createIsoDepthSortPlugin, isoDepthSortSystems } from 'ecspresso/plugins/isometric/depth-sort';
 
 const before = defineSystemRef('packaged.before');
+const gameplay = defineSystemGroupRef('gameplay');
 const layers = defineCollisionLayers({ target: [] });
 const world = ECSpresso.create()
-	.withPlugin(createTimerPlugin({ after: [before], before: [coroutineSystems.update] }))
+	.withPlugin(createTimerPlugin({ systemGroup: gameplay, after: [before], before: [coroutineSystems.update] }))
 	.withPlugin(createCoroutinePlugin({ phase: 'preUpdate', after: [timerSystems.update] }))
 	.withPlugin(createTransformPlugin())
 	.withPlugin(createCollisionPlugin({ layers }))
@@ -32,7 +35,7 @@ const clock = world.spawn({ timers: { elapsed: createTimer(10) } });
 const detector = world.spawn({ ...createTransform(0, 0), detector: { range: 50, layerFilter: ['target'], maxResults: 10 } });
 const target = world.spawn({ ...createTransform(10, 0), aabbCollider: { width: 2, height: 2 }, ...createCollisionLayer('target', []) });
 const observed = [];
-world.addSystem('before').withRef(before).inPhase('preUpdate').setProcess(() => observed.push(clock.components.timers.elapsed.elapsed));
+world.addSystem(before).inGroup(gameplay).inPhase('preUpdate').setProcess(() => observed.push(clock.components.timers.elapsed.elapsed));
 world.addSystem('consumer').after(coroutineSystems.update, detectionSystems.scan).inPhase('postUpdate').setPriority(100000)
 	.setProcess(() => observed.push(clock.components.timers.elapsed.elapsed, world.getComponent(detector.id, 'detectedEntities')?.entities[0]?.entityId));
 await world.initialize();
@@ -40,7 +43,26 @@ world.update(0.25);
 assert.deepEqual(observed, [0, 0.25, target.id]);
 assert.ok(Object.isFrozen(timerSystems));
 assert.ok(Object.isFrozen(timerSystems.update));
+assert.equal(world.updateSystemPriority(timerSystems.update, 1), true);
+assert.deepEqual(world.getSystemsInGroup(gameplay), ['timer-update', 'packaged.before']);
+world.disableSystemGroup(gameplay);
+world.update(0.25);
+assert.equal(clock.components.timers.elapsed.elapsed, 0.25);
+const tracked = defineReactiveQueryRef('tracked');
+world.addReactiveQuery(tracked, { with: ['timers'] });
+assert.equal(world.removeReactiveQuery(tracked), true);
 await world.dispose();
+
+// Inspect registrations before initialization, so no Pixi renderer is needed.
+const iso = ECSpresso.create()
+	.withPlugin(createTimerPlugin())
+	.withPlugin(createIsoProjectionPlugin({ camera: true }))
+	.withPlugin(createIsoDepthSortPlugin())
+	.build();
+for (const ref of [...Object.values(isoProjectionSystems), ...Object.values(isoDepthSortSystems)]) {
+	assert.equal(iso.removeSystem(ref), true);
+}
+await iso.dispose();
 console.log('Packaged ordering consumer passed: root and plugin tokens share identity, timer/coroutine order and same-frame detection work.');
 `;
 

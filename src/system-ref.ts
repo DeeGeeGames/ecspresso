@@ -4,12 +4,13 @@ const systemRefs = new WeakSet<object>();
 /** Opaque identity for one processing system per world. Import the original token. */
 export interface SystemRef {
 	readonly [systemRefBrand]: true;
-	/** Diagnostic name only; identical names do not share identity. */
+	/** Diagnostic name, also used as the label by addSystem(ref). Identical names do not share identity. */
 	readonly name: string;
 }
 
 /** Create an immutable reference that can be bound independently in multiple worlds. */
 export function defineSystemRef(name: string): SystemRef {
+	if (typeof name !== 'string') throw new TypeError('Expected a string system reference name.');
 	const ref = Object.freeze({ [systemRefBrand]: true as const, name });
 	systemRefs.add(ref);
 	return ref;

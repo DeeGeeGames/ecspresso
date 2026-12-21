@@ -78,10 +78,26 @@ Synchronous installation and builder failures expose cleanup completion on
 
 The builder mirrors `ECSpresso.create()`:
 - `.withComponentTypes<T>()`, `.withEventTypes<T>()`, `.withResourceTypes<T>()`, `.withAssetTypes<T>()`, `.withScreenTypes<T>()` — declare types this plugin provides
-- `.withLabels<L>()`, `.withGroups<G>()`, `.withReactiveQueryNames<N>()` — declare system labels, groups, and reactive query names
+- `.withLabels(...labels)`, `.withGroups(...groups)`, `.withReactiveQueryNames(...names)` infer string names for controls and check the installer's registrations.
 - `.requires<W>()` — declare dependency on another plugin's `WorldConfig` type (e.g., `TransformWorldConfig`)
 - `.setSystemDefaults({ phase?, priority?, inScreens?, excludeScreens? })` — defaults applied to every `world.addSystem(...)` called inside `install`. Per-system builder calls (`.inPhase`, `.setPriority`, `.inScreens`, `.excludeScreens`) override. Calling again replaces wholesale.
 - `.install(fn)` — terminal, returns the finalized `Plugin` object
+
+Reuse constants such as `const label = 'integrate'` in both
+`.withLabels(label)` and `world.addSystem(label)`. Apply the same pattern to
+groups and reactive queries. The existing type-argument forms also check
+installer strings. For dynamic names, share the [original references](api-reference.md#system-groups)
+instead of maintaining another name list.
+
+Pass an actual `systemGroup` option for a custom group. For example,
+`createTimerPlugin({ systemGroup: 'gameplay' })` infers the string. If you
+specify the timer slot type, share a group reference in
+`createTimerPlugin<Slot>({ systemGroup: gameplay })`. TypeScript uses defaults
+for omitted trailing type arguments, so the default name may remain in the
+type. Use the supplied reference for controls.
+
+Screen and resource callbacks configured on a builder see the names declared
+up to that point. Register the relevant plugins earlier in the chain.
 
 Requirements are checked for mutual compatibility across components, events,
 resources, assets, and screens because the world passed to `install` is

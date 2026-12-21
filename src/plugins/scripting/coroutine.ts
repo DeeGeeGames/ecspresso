@@ -7,6 +7,7 @@
  * `waitForEvent`, `parallel`, `race`) compose via `yield*`.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { EventsOfWorld, AnyECSpresso } from 'ecspresso';
 
@@ -44,7 +45,9 @@ export const coroutineSystems = Object.freeze({
 	update: defineSystemRef('scripting.coroutine.update'),
 });
 
-export interface CoroutinePluginOptions<G extends string = 'coroutines'> extends BasePluginOptions<G>, SystemOrderingOptions {}
+const defaultGroup = 'coroutines';
+
+export interface CoroutinePluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {}
 
 // ==================== Component Factory ====================
 
@@ -270,6 +273,8 @@ export function createCoroutineHelpers<W extends AnyECSpresso>(_world?: W): Coro
 
 // ==================== Plugin Factory ====================
 
+const systemLabel = 'coroutine-update';
+
 /**
  * Create a coroutine plugin for ECSpresso.
  *
@@ -279,19 +284,20 @@ export function createCoroutineHelpers<W extends AnyECSpresso>(_world?: W): Coro
  * - `onComplete` callback invocation
  * - Component removal on completion
  */
-export function createCoroutinePlugin<G extends string = 'coroutines'>(
-	options?: CoroutinePluginOptions<G>,
+export function createCoroutinePlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<CoroutinePluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'coroutines',
 		priority = 0,
 		phase = 'update',
 	} = options ?? {};
 
 	return definePlugin('coroutines')
 		.withComponentTypes<CoroutineComponentTypes>()
-		.withLabels<'coroutine-update'>()
-		.withGroups<G>()
+		.withLabels(systemLabel)
+		.withGroups(systemGroup)
 		.install((world) => {
 			// Tracks entities whose coroutine completed this frame to prevent re-ticking
 			// before the command buffer removes the component.
@@ -303,7 +309,7 @@ export function createCoroutinePlugin<G extends string = 'coroutines'>(
 			});
 
 			world
-				.addSystem('coroutine-update')
+				.addSystem(systemLabel)
 				.withRef(coroutineSystems.update)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])

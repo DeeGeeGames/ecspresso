@@ -13,6 +13,7 @@
  * in spatial index queries.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { ComponentsConfig, ResourcesConfig } from 'ecspresso';
 import type { TransformWorldConfig } from '../spatial/transform';
@@ -69,7 +70,9 @@ export const flockingSystems = Object.freeze({
 	heading: defineSystemRef('ai.flocking.heading'),
 });
 
-export interface FlockingPluginOptions<G extends string = 'ai'> extends BasePluginOptions<G>, SystemOrderingOptions {
+const defaultGroup = 'ai';
+
+export interface FlockingPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {
 	/** Priority for the heading/speed-clamp system (default: 200) */
 	headingPriority?: number;
 }
@@ -115,6 +118,11 @@ export function createFlockingAgent(
 
 const SPEED_EPSILON = 0.01;
 
+const systemLabels = {
+	forces: 'flocking-forces',
+	heading: 'flocking-heading',
+} as const;
+
 /**
  * Create a flocking plugin for ECSpresso.
  *
@@ -134,11 +142,12 @@ const SPEED_EPSILON = 0.01;
  *   .build();
  * ```
  */
-export function createFlockingPlugin<G extends string = 'ai'>(
-	options?: FlockingPluginOptions<G>,
+export function createFlockingPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<FlockingPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'ai',
 		priority = 500,
 		phase = 'update',
 		headingPriority = 200,
@@ -146,8 +155,8 @@ export function createFlockingPlugin<G extends string = 'ai'>(
 
 	return definePlugin('flocking')
 		.withComponentTypes<FlockingComponentTypes>()
-		.withLabels<'flocking-forces' | 'flocking-heading'>()
-		.withGroups<G>()
+		.withLabels(...Object.values(systemLabels))
+		.withGroups(systemGroup)
 		.requires<
 			TransformWorldConfig &
 			ComponentsConfig<Pick<Physics2DOwnComponentTypes, 'velocity' | 'force'>> &
@@ -158,7 +167,7 @@ export function createFlockingPlugin<G extends string = 'ai'>(
 
 			// --- System 1: Compute and apply flocking forces ---
 			world
-				.addSystem('flocking-forces')
+				.addSystem(systemLabels.forces)
 				.withRef(flockingSystems.forces)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])
@@ -263,7 +272,7 @@ export function createFlockingPlugin<G extends string = 'ai'>(
 
 			// --- System 2: Clamp speed and orient heading from velocity ---
 			world
-				.addSystem('flocking-heading')
+				.addSystem(systemLabels.heading)
 				.withRef(flockingSystems.heading)
 				.setPriority(headingPriority)
 				.inPhase(phase)

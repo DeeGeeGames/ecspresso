@@ -5,6 +5,7 @@
  * field over time with standard easing functions, sequences, and completion events.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { ComponentsOfWorld, AnyECSpresso } from 'ecspresso';
 import { linear, type EasingFn } from '../../utils/easing';
@@ -72,7 +73,9 @@ export const tweenSystems = Object.freeze({
 	update: defineSystemRef('scripting.tween.update'),
 });
 
-export interface TweenPluginOptions<G extends string = 'tweens'> extends BasePluginOptions<G>, SystemOrderingOptions {}
+const defaultGroup = 'tweens';
+
+export interface TweenPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {}
 
 // ==================== Helper Functions ====================
 
@@ -526,6 +529,8 @@ function processTweenProgress(
 
 // ==================== Plugin Factory ====================
 
+const systemLabel = 'tween-update';
+
 /**
  * Create a tween plugin for ECSpresso.
  *
@@ -538,22 +543,23 @@ function processTweenProgress(
  * - `onComplete` callback on completion
  * - Change detection via markChanged
  */
-export function createTweenPlugin<G extends string = 'tweens'>(
-	options?: TweenPluginOptions<G>
+export function createTweenPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<TweenPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'tweens',
 		priority = 0,
 		phase = 'update',
 	} = options ?? {};
 
 	return definePlugin('tweens')
 		.withComponentTypes<TweenComponentTypes>()
-		.withLabels<'tween-update'>()
-		.withGroups<G>()
+		.withLabels(systemLabel)
+		.withGroups(systemGroup)
 		.install((world) => {
 			world
-				.addSystem('tween-update')
+				.addSystem(systemLabel)
 				.withRef(tweenSystems.update)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])

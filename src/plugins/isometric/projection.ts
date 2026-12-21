@@ -10,12 +10,19 @@
  * the camera position before applying it to the root container.
  */
 
-import { definePlugin } from 'ecspresso';
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
+import { definePlugin, defineSystemRef } from 'ecspresso';
 import type { BasePluginOptions } from 'ecspresso';
 import type { ComponentsConfig, ResourcesConfig } from '../../type-utils';
 import type { TransformComponentTypes } from '../spatial/transform';
 import type { Renderer2DComponentTypes, Renderer2DResourceTypes } from '../rendering/renderer2D';
 import type { CameraResourceTypes } from '../spatial/camera';
+
+/** Shared references for ordering and runtime controls. */
+export const isoProjectionSystems = Object.freeze({
+	project: defineSystemRef('isometric-projection'),
+	cameraSync: defineSystemRef('isometric-camera-sync'),
+});
 
 // ==================== Types ====================
 
@@ -39,7 +46,9 @@ type IsoProjectionRequires =
 
 // ==================== Plugin Options ====================
 
-export interface IsoProjectionPluginOptions<G extends string = 'isometric'> extends BasePluginOptions<G> {
+const defaultGroup = 'isometric';
+
+export interface IsoProjectionPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G> {
 	/** Tile width in pixels (default: 64) */
 	tileWidth?: number;
 	/** Tile height in pixels (default: 32) */
@@ -157,22 +166,23 @@ export function screenToIsoWorld(
  *   .build();
  * ```
  */
-export function createIsoProjectionPlugin<G extends string = 'isometric'>(
-	options?: IsoProjectionPluginOptions<G>,
+export function createIsoProjectionPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<IsoProjectionPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
 		tileWidth = 64,
 		tileHeight = 32,
 		originX = 0,
 		originY = 0,
 		camera = false,
-		systemGroup = 'isometric',
 	} = options ?? {};
 
 	return definePlugin('isometric-projection')
 		.withResourceTypes<IsoProjectionResourceTypes>()
 		.requires<IsoProjectionRequires>()
-		.withGroups<G>()
+		.withGroups(systemGroup)
 		.install((world) => {
 			const halfW = tileWidth / 2;
 			const halfH = tileHeight / 2;
@@ -187,7 +197,7 @@ export function createIsoProjectionPlugin<G extends string = 'isometric'>(
 			// ==================== Projection System ====================
 
 			world
-				.addSystem('isometric-projection')
+				.addSystem(isoProjectionSystems.project)
 				.setPriority(400)
 				.inPhase('render')
 				.inGroup(systemGroup)
@@ -230,7 +240,7 @@ export function createIsoProjectionPlugin<G extends string = 'isometric'>(
 
 			if (camera) {
 				world
-					.addSystem('isometric-camera-sync')
+					.addSystem(isoProjectionSystems.cameraSync)
 					.setPriority(900)
 					.inPhase('render')
 					.inGroup(systemGroup)

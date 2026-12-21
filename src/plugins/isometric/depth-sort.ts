@@ -9,11 +9,18 @@
  * Enables `sortableChildren` on the root container at initialization.
  */
 
-import { definePlugin } from 'ecspresso';
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
+import { definePlugin, defineSystemRef } from 'ecspresso';
 import type { BasePluginOptions } from 'ecspresso';
 import type { ComponentsConfig, ResourcesConfig } from '../../type-utils';
 import type { TransformComponentTypes } from '../spatial/transform';
 import type { Renderer2DComponentTypes, Renderer2DResourceTypes } from '../rendering/renderer2D';
+
+/** Shared references for ordering and runtime controls. */
+export const isoDepthSortSystems = Object.freeze({
+	initialize: defineSystemRef('isometric-depth-sort-init'),
+	sort: defineSystemRef('isometric-depth-sort'),
+});
 
 // ==================== Component Types ====================
 
@@ -32,7 +39,9 @@ type IsoDepthSortRequires =
 
 // ==================== Plugin Options ====================
 
-export interface IsoDepthSortPluginOptions<G extends string = 'isometric'> extends BasePluginOptions<G> {
+const defaultGroup = 'isometric';
+
+export interface IsoDepthSortPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G> {
 	/** Custom depth function. Receives world-space x/y, returns a sort key.
 	 *  Default: `(x, y) => x + y` */
 	depthFn?: (worldX: number, worldY: number) => number;
@@ -60,23 +69,24 @@ function defaultDepthFn(worldX: number, worldY: number): number {
  *   .build();
  * ```
  */
-export function createIsoDepthSortPlugin<G extends string = 'isometric'>(
-	options?: IsoDepthSortPluginOptions<G>,
+export function createIsoDepthSortPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<IsoDepthSortPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
 		depthFn = defaultDepthFn,
-		systemGroup = 'isometric',
 	} = options ?? {};
 
 	return definePlugin('isometric-depth-sort')
 		.withComponentTypes<IsoDepthSortComponentTypes>()
 		.requires<IsoDepthSortRequires>()
-		.withGroups<G>()
+		.withGroups(systemGroup)
 		.install((world) => {
 			// ==================== Init: Enable Sorting ====================
 
 			world
-				.addSystem('isometric-depth-sort-init')
+				.addSystem(isoDepthSortSystems.initialize)
 				.inGroup(systemGroup)
 				.setOnInitialize((ecs) => {
 					const root = ecs.getResource('rootContainer');
@@ -86,7 +96,7 @@ export function createIsoDepthSortPlugin<G extends string = 'isometric'>(
 			// ==================== Depth Sort System ====================
 
 			world
-				.addSystem('isometric-depth-sort')
+				.addSystem(isoDepthSortSystems.sort)
 				.setPriority(350)
 				.inPhase('render')
 				.inGroup(systemGroup)

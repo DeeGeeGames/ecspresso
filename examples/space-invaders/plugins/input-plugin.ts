@@ -1,5 +1,6 @@
 import { createInputPlugin as createLibInputPlugin } from 'ecspresso/plugins/input/input';
 import type { Game } from '../game';
+import { gameplay } from '../groups';
 
 /**
  * Returns the library input plugin pre-configured with Space Invaders key bindings.
@@ -22,7 +23,7 @@ export function createInputPlugin() {
 export default function registerInputProcessing(world: Game): void {
 	world.addSystem('input-actions')
 		.inPhase('preUpdate')
-		.inGroup('gameplay')
+		.inGroup(gameplay)
 		.setPriority(90)
 		.withResources(['inputState', 'gameState'])
 		.setProcess(({ ecs, resources: { inputState: input, gameState } }) => {

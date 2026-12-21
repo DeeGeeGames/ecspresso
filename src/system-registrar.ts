@@ -1,4 +1,7 @@
-import type { SystemBuilder } from './system-builder';
+import type ECSpresso from "./ecspresso";
+import type { NewSystemBuilder } from './system-builder';
+import type { SystemGroup } from './system-group-ref';
+import type { SystemRef } from './system-ref';
 import type {
 	AnyECSpresso,
 	ConfigOf,
@@ -26,12 +29,15 @@ export interface SystemDefaults<
  */
 export interface SystemRegistrar<
 	Cfg extends WorldConfig = EmptyConfig,
+	Labels extends string = string,
+	Groups extends SystemGroup = string,
+	World extends ECSpresso<Cfg> = ECSpresso<Cfg>,
 > {
-	addSystem(label: string): SystemBuilder<Cfg>;
+	addSystem(label: Labels | SystemRef): NewSystemBuilder<Cfg, World, Groups>;
 }
 
 /**
  * Extract a system registrar with the complete configuration of a built world.
  */
 export type SystemRegistrarOf<W extends AnyECSpresso> =
-	SystemRegistrar<ConfigOf<W>>;
+	W extends { addSystem: unknown } ? Pick<W, 'addSystem'> : SystemRegistrar<ConfigOf<W>>;

@@ -15,6 +15,7 @@
  * Import from 'ecspresso/plugins/spatial/camera3D'
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { definePlugin } from 'ecspresso';
 import type { SystemPhase } from 'ecspresso';
 import type { ComponentsConfig, ResourcesConfig } from '../../type-utils';
@@ -99,8 +100,10 @@ type ResolvedCamera3DWheelMode = Exclude<Camera3DWheelMode, 'auto'>;
 
 // ==================== Plugin Options ====================
 
-export interface Camera3DBasePluginOptions<G extends string = 'camera3d'> {
-	systemGroup?: G;
+const defaultGroup = 'camera3d';
+
+export interface Camera3DBasePluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> {
+	systemGroup?: G | undefined;
 	phase?: SystemPhase;
 
 	// Initial orbit state
@@ -133,7 +136,7 @@ export interface Camera3DBasePluginOptions<G extends string = 'camera3d'> {
 	randomFn?: () => number;
 }
 
-export type Camera3DPluginOptions<G extends string = 'camera3d'> =
+export type Camera3DPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> =
 	Camera3DBasePluginOptions<G> & (
 		| { projection?: 'perspective'; fov?: number }
 		| { projection: 'orthographic'; zoom?: number; minZoom?: number; maxZoom?: number }
@@ -141,11 +144,13 @@ export type Camera3DPluginOptions<G extends string = 'camera3d'> =
 
 // ==================== Labels ====================
 
-export type Camera3DLabels =
-	| 'camera3d-init'
-	| 'camera3d-follow'
-	| 'camera3d-shake'
-	| 'camera3d-sync';
+const systemLabels = {
+	init: 'camera3d-init',
+	follow: 'camera3d-follow',
+	shake: 'camera3d-shake',
+	sync: 'camera3d-sync',
+} as const;
+export type Camera3DLabels = typeof systemLabels[keyof typeof systemLabels];
 
 // ==================== Constants ====================
 
@@ -230,11 +235,12 @@ export function sphericalToCartesian(
 
 // ==================== Plugin Factory ====================
 
-export function createCamera3DPlugin<G extends string = 'camera3d'>(
-	options?: Camera3DPluginOptions<G>,
+export function createCamera3DPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<Camera3DPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'camera3d',
 		phase = 'postUpdate',
 		azimuth: initialAzimuth = 0,
 		elevation: initialElevation = 0.5,
@@ -321,8 +327,8 @@ export function createCamera3DPlugin<G extends string = 'camera3d'>(
 
 	return definePlugin('camera3d')
 		.withResourceTypes<Camera3DResourceTypes>()
-		.withLabels<Camera3DLabels>()
-		.withGroups<G>()
+		.withLabels(...Object.values(systemLabels))
+		.withGroups(systemGroup)
 		.requires<Camera3DRequiredConfig>()
 		.install((world) => {
 
@@ -394,7 +400,7 @@ export function createCamera3DPlugin<G extends string = 'camera3d'>(
 			let cachedOrthoCamera: OrthographicCamera | null = null;
 
 			world
-				.addSystem('camera3d-init')
+				.addSystem(systemLabels.init)
 				.inGroup(systemGroup)
 				.setOnInitialize((ecs) => {
 					const threeRenderer = ecs.getResource('threeRenderer');
@@ -465,7 +471,7 @@ export function createCamera3DPlugin<G extends string = 'camera3d'>(
 			// ==================== Follow System ====================
 
 			world
-				.addSystem('camera3d-follow')
+				.addSystem(systemLabels.follow)
 				.setPriority(400)
 				.inPhase(phase)
 				.inGroup(systemGroup)
@@ -493,7 +499,7 @@ export function createCamera3DPlugin<G extends string = 'camera3d'>(
 			// ==================== Shake System ====================
 
 			world
-				.addSystem('camera3d-shake')
+				.addSystem(systemLabels.shake)
 				.setPriority(390)
 				.inPhase(phase)
 				.inGroup(systemGroup)
@@ -516,7 +522,7 @@ export function createCamera3DPlugin<G extends string = 'camera3d'>(
 			// ==================== Sync System ====================
 
 			world
-				.addSystem('camera3d-sync')
+				.addSystem(systemLabels.sync)
 				.setPriority(380)
 				.inPhase(phase)
 				.inGroup(systemGroup)

@@ -75,3 +75,21 @@ world.entityManager.addComponent(enemy.id, 'dead', true); // onExit fires
 // Remove reactive query when no longer needed
 world.removeReactiveQuery('enemies'); // returns true if existed
 ```
+
+If a plugin declares query names, the built world and its callbacks check
+string keys against those names. For a query you add later, create one
+reference and share it between registration and removal.
+
+```typescript
+import { defineReactiveQueryRef } from 'ecspresso';
+
+const enemies = defineReactiveQueryRef('enemies');
+world.addReactiveQuery(enemies, { with: ['enemy'], onEnter: showEnemy });
+world.removeReactiveQuery(enemies);
+```
+
+Each reference accepts one live registration per world. Remove it before
+rebinding. Another reference named `enemies` and the string `'enemies'` are
+independent keys. Plugin uninstall removes the plugin's own registrations.
+Direct application registrations with string keys retain their replacement
+behavior.

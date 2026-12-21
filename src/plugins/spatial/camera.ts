@@ -12,6 +12,7 @@
  * in the transform hierarchy itself.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { definePlugin } from 'ecspresso';
 import type { SystemPhase } from 'ecspresso';
 import type ECSpresso from 'ecspresso';
@@ -100,7 +101,9 @@ export interface CameraResourceTypes {
 
 // ==================== Plugin Options ====================
 
-export interface CameraPluginOptions<G extends string = 'camera'> {
+const defaultGroup = 'camera';
+
+export interface CameraPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> {
 	viewportWidth?: number;
 	viewportHeight?: number;
 	initial?: {
@@ -128,7 +131,7 @@ export interface CameraPluginOptions<G extends string = 'camera'> {
 			right?: string;
 		};
 	};
-	systemGroup?: G;
+	systemGroup?: G | undefined;
 	phase?: SystemPhase;
 	randomFn?: () => number;
 }
@@ -234,18 +237,21 @@ type CameraWorldConfig =
 	ComponentsConfig<CameraComponentTypes>
 	& ResourcesConfig<CameraResourceTypes>;
 
-type CameraLabels =
-	| 'camera-init'
-	| 'camera-follow'
-	| 'camera-shake-update'
-	| 'camera-bounds'
-	| 'camera-state-sync'
-	| 'camera-zoom'
-	| 'camera-pan';
+const systemLabels = {
+	init: 'camera-init',
+	follow: 'camera-follow',
+	shakeUpdate: 'camera-shake-update',
+	bounds: 'camera-bounds',
+	stateSync: 'camera-state-sync',
+	zoom: 'camera-zoom',
+	pan: 'camera-pan',
+} as const;
 
-export function createCameraPlugin<G extends string = 'camera'>(
-	options?: CameraPluginOptions<G>,
+export function createCameraPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<CameraPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
 		viewportWidth = 800,
 		viewportHeight = 600,
@@ -255,7 +261,6 @@ export function createCameraPlugin<G extends string = 'camera'>(
 		bounds: boundsConfig,
 		zoom: zoomConfig,
 		pan: panConfig,
-		systemGroup = 'camera',
 		phase = 'postUpdate',
 		randomFn = Math.random,
 	} = options ?? {};
@@ -263,8 +268,8 @@ export function createCameraPlugin<G extends string = 'camera'>(
 	return definePlugin('camera')
 		.withComponentTypes<CameraComponentTypes>()
 		.withResourceTypes<CameraResourceTypes>()
-		.withLabels<CameraLabels>()
-		.withGroups<G>()
+		.withLabels(...Object.values(systemLabels))
+		.withGroups(systemGroup)
 		.requires<TransformWorldConfig>()
 		.install((world) => {
 			// Build mutation methods as closures over the world reference.
@@ -298,7 +303,7 @@ export function createCameraPlugin<G extends string = 'camera'>(
 
 			// camera-init: spawns camera entity and wires up mutation closures
 			world
-				.addSystem('camera-init')
+				.addSystem(systemLabels.init)
 				.inGroup(systemGroup)
 				.setOnInitialize((ecs: ECSpresso<CameraWorldConfig & TransformWorldConfig>) => {
 					// Spawn with required camera component
@@ -414,7 +419,7 @@ export function createCameraPlugin<G extends string = 'camera'>(
 
 			// camera-follow: priority 400 (after transform propagation at 500)
 			world
-				.addSystem('camera-follow')
+				.addSystem(systemLabels.follow)
 				.setPriority(400)
 				.inPhase(phase)
 				.inGroup(systemGroup)
@@ -456,7 +461,7 @@ export function createCameraPlugin<G extends string = 'camera'>(
 
 			// camera-shake-update: priority 390
 			world
-				.addSystem('camera-shake-update')
+				.addSystem(systemLabels.shakeUpdate)
 				.setPriority(390)
 				.inPhase(phase)
 				.inGroup(systemGroup)
@@ -473,7 +478,7 @@ export function createCameraPlugin<G extends string = 'camera'>(
 
 			// camera-bounds: priority 380
 			world
-				.addSystem('camera-bounds')
+				.addSystem(systemLabels.bounds)
 				.setPriority(380)
 				.inPhase(phase)
 				.inGroup(systemGroup)
@@ -508,7 +513,7 @@ export function createCameraPlugin<G extends string = 'camera'>(
 
 			// camera-state-sync: priority 370
 			world
-				.addSystem('camera-state-sync')
+				.addSystem(systemLabels.stateSync)
 				.setPriority(370)
 				.inPhase(phase)
 				.inGroup(systemGroup)
@@ -564,7 +569,7 @@ export function createCameraPlugin<G extends string = 'camera'>(
 				}
 
 				world
-					.addSystem('camera-zoom')
+					.addSystem(systemLabels.zoom)
 					.setPriority(410)
 					.inPhase('preUpdate')
 					.inGroup(systemGroup)
@@ -677,7 +682,7 @@ export function createCameraPlugin<G extends string = 'camera'>(
 				let panActive = false;
 
 				world
-					.addSystem('camera-pan')
+					.addSystem(systemLabels.pan)
 					.setPriority(420)
 					.inPhase('preUpdate')
 					.inGroup(systemGroup)

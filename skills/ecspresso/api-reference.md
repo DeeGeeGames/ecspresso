@@ -173,6 +173,12 @@ ecs.addReactiveQuery('enemies', {
 ecs.removeReactiveQuery('enemies');
 ```
 
+When a plugin declares query names, TypeScript checks both calls against those
+names, including in callbacks. For a dynamic query, create
+`const enemies = defineReactiveQueryRef('enemies')` once and use `enemies` in
+both calls. Each reference has one active binding per world. Remove it before
+rebinding. A string and a reference with the same name are independent keys.
+
 ## Singletons
 
 Two ways to express "one matching entity" — system-builder style and instance style.
@@ -243,6 +249,32 @@ world separately for reactive queries, resources, entities, navigation,
 plugin lifecycle, or other initialization.
 
 ## System Groups
+
+Share one `defineSystemGroupRef('gameplay')` value across systems and plugins
+to pause them together. A reference works even when other plugins narrow
+the world's string groups. All four controls accept the original reference.
+The gate is local to each world. A string with the same spelling controls a
+separate group.
+
+```typescript
+import ECSpresso, { defineSystemGroupRef, defineSystemRef } from 'ecspresso';
+import { createTimerPlugin } from 'ecspresso/plugins/scripting/timers';
+
+const gameplay = defineSystemGroupRef('gameplay');
+const combat = defineSystemRef('combat');
+const world = ECSpresso.create()
+  .withPlugin(createTimerPlugin<'wave'>({ systemGroup: gameplay }))
+  .build();
+world.addSystem(combat).inGroup(gameplay).setProcess(runCombat);
+world.disableSystemGroup(gameplay);
+world.enableSystemGroup(gameplay);
+world.updateSystemPriority(combat, 20);
+world.updateSystemPhase(combat, 'postUpdate');
+world.removeSystem(combat);
+```
+
+String groups remain available when the world declares them or has no
+declared string groups.
 
 ```typescript
 ecs.disableSystemGroup('rendering');
@@ -373,11 +405,19 @@ teardown are no-ops.
 
 ## Explicit System Processing Order
 
-Import `defineSystemRef`, `SystemRef` and `SystemOrderingOptions` from `ecspresso`.
-Bind a producer with `.withRef(token)`; declare consumers with
-`.before(...tokens)` / `.after(...tokens)`. Both methods accept multiple tokens
-and repeated calls accumulate. Import the original frozen token: names are
-only diagnostics, and each world binds a token independently.
+Import `defineSystemRef`, `defineSystemGroupRef` and `defineReactiveQueryRef`
+from `ecspresso`. Bind a producer with `addSystem(token)` or use
+`addSystem(label).withRef(token)` for a different label. Declare consumers
+with `.before(...tokens)` or `.after(...tokens)`. Both methods accept multiple
+tokens and repeated calls accumulate. Import the original frozen token for
+ordering and runtime controls. Each world binds it independently.
+
+The built world's checked string controls also apply to inferred callback
+worlds. If `ecs.updateSystemPhase('move', 'render')` fails after upgrading,
+create `const move = defineSystemRef('move')` once and pass `move` to both
+`addSystem` and `updateSystemPhase`. Dynamic registrations never change the
+types of earlier world aliases. Use unique labels for string lookup, which
+selects the first matching label.
 
 ```typescript
 const movement = defineSystemRef('game.movement');

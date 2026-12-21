@@ -10,6 +10,7 @@
  * turn-based / non-realtime consumers that don't need the component dance.
  */
 
+import { systemGroupFor, type GroupOption, type RequiredGroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { ComponentsConfig, EventsConfig, ResourcesConfig } from 'ecspresso';
 import type { Vector2D } from '../../utils/math';
@@ -117,7 +118,9 @@ export const pathfindingSystems = Object.freeze({
 	request: defineSystemRef('ai.pathfinding.request'),
 });
 
-export interface PathfindingPluginOptions<G extends string = 'ai'> extends BasePluginOptions<G>, SystemOrderingOptions {
+const defaultGroup = 'ai';
+
+export interface PathfindingPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {
 	/** The navigation grid. Construct via `createNavGrid`. */
 	grid: NavGrid;
 	/** Max path requests processed per frame (default 4). */
@@ -413,6 +416,11 @@ export function findPath(
 
 // ==================== Plugin Factory ====================
 
+const systemLabels = {
+	request: 'pathfinding-request',
+	waypointAdvance: 'pathfinding-waypoint-advance',
+} as const;
+
 /**
  * Create a pathfinding plugin for ECSpresso.
  *
@@ -436,12 +444,13 @@ export function findPath(
  * });
  * ```
  */
-export function createPathfindingPlugin<G extends string = 'ai'>(
-	options: PathfindingPluginOptions<G>,
+export function createPathfindingPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: RequiredGroupOptions<PathfindingPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
 		grid,
-		systemGroup = 'ai' as G,
 		priority = 150,
 		phase = 'update',
 		maxRequestsPerFrame = 4,
@@ -452,14 +461,14 @@ export function createPathfindingPlugin<G extends string = 'ai'>(
 		.withComponentTypes<PathfindingComponentTypes>()
 		.withEventTypes<PathfindingEventTypes>()
 		.withResourceTypes<PathfindingResourceTypes>()
-		.withLabels<'pathfinding-request' | 'pathfinding-waypoint-advance'>()
-		.withGroups<G>()
+		.withLabels(...Object.values(systemLabels))
+		.withGroups(systemGroup)
 		.requires<TransformWorldConfig & SteeringWorldConfig>()
 		.install((world) => {
 			world.addResource('navGrid', grid);
 
 			world
-				.addSystem('pathfinding-request')
+				.addSystem(systemLabels.request)
 				.withRef(pathfindingSystems.request)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])
@@ -513,7 +522,7 @@ export function createPathfindingPlugin<G extends string = 'ai'>(
 				});
 
 			world
-				.addSystem('pathfinding-waypoint-advance')
+				.addSystem(systemLabels.waypointAdvance)
 				.inGroup(systemGroup)
 				.setEventHandlers({
 					arriveAtTarget({ data, ecs }) {

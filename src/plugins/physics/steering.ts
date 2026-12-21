@@ -7,6 +7,7 @@
  * on arrival and an `arriveAtTarget` event is published.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { ComponentsConfig, EventsConfig } from 'ecspresso';
 import type { TransformWorldConfig } from '../spatial/transform';
@@ -63,10 +64,12 @@ export const steeringSystems = Object.freeze({
 	move: defineSystemRef('physics.steering.move'),
 });
 
+const defaultGroup = 'steering';
+
 /**
  * Configuration options for the steering plugin.
  */
-export interface SteeringPluginOptions<G extends string = 'steering'> extends BasePluginOptions<G>, SystemOrderingOptions {
+export interface SteeringPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {
 	/** Distance threshold to consider arrival (default: 2) */
 	arrivalThreshold?: number;
 }
@@ -109,6 +112,8 @@ export function createMoveSpeed(speed: number): Pick<SteeringComponentTypes, 'mo
 
 // ==================== Plugin Factory ====================
 
+const systemLabel = 'move-to-target';
+
 /**
  * Create a steering plugin for ECSpresso.
  *
@@ -132,11 +137,12 @@ export function createMoveSpeed(speed: number): Pick<SteeringComponentTypes, 'mo
  * });
  * ```
  */
-export function createSteeringPlugin<G extends string = 'steering'>(
-	options?: SteeringPluginOptions<G>
+export function createSteeringPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: GroupOptions<SteeringPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'steering',
 		priority = 100,
 		phase = 'update',
 		arrivalThreshold = 2,
@@ -147,12 +153,12 @@ export function createSteeringPlugin<G extends string = 'steering'>(
 	return definePlugin('steering')
 		.withComponentTypes<SteeringComponentTypes>()
 		.withEventTypes<SteeringEventTypes>()
-		.withLabels<'move-to-target'>()
-		.withGroups<G>()
+		.withLabels(systemLabel)
+		.withGroups(systemGroup)
 		.requires<TransformWorldConfig>()
 		.install((world) => {
 			world
-				.addSystem('move-to-target')
+				.addSystem(systemLabel)
 				.withRef(steeringSystems.move)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])

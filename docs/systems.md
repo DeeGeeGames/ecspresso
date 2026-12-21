@@ -292,13 +292,58 @@ world.addSystem('constraints')
   .setProcess(() => { /* constraints */ });
 ```
 
+## Controlling application systems
+
+String controls use the labels contributed by plugins when the world is
+built. If there are no declared labels, string controls stay open. The same
+rule applies independently to groups and [reactive queries](queries.md#reactive-queries).
+Registering a system later cannot change the type of an existing world alias.
+
+Use a reference when a system needs to be controlled from another module or
+from a callback. Register the original value once per world.
+
+```typescript
+import ECSpresso, { defineSystemGroupRef, defineSystemRef } from 'ecspresso';
+import { createTimerPlugin } from 'ecspresso/plugins/scripting/timers';
+
+const combat = defineSystemRef('combat');
+const gameplay = defineSystemGroupRef('gameplay');
+const world = ECSpresso.create()
+  .withPlugin(createTimerPlugin<'wave'>({ systemGroup: gameplay }))
+  .build();
+
+world.addSystem(combat).inGroup(gameplay).setProcess(runCombat);
+world.updateSystemPhase(combat, 'postUpdate');
+world.updateSystemPriority(combat, 50);
+world.disableSystemGroup(gameplay); // Pauses combat and the timer plugin
+world.enableSystemGroup(gameplay);
+world.removeSystem(combat);
+```
+
+`addSystem(combat)` takes its label from `combat.name`. To keep a different
+label, use `addSystem('local-label').withRef(combat)`. The same reference works
+for ordering and controls. A fresh reference with the same name has a distinct
+identity. Updating or removing an unbound reference returns `false`.
+Use unique labels if you also control systems by string. A string selects
+the first registered system with that label, including labels from references.
+
+**Migrating callbacks.** An inferred callback's `ecs` now checks the same
+control names as its world. If `ecs.updateSystemPhase('combat', 'postUpdate')`
+stops compiling, change both the registration and the call to use `combat`
+as above. Checked plugin strings such as `'timer-update'` still work. For an
+extracted callback, pass `typeof world` as the final world type parameter
+when you need its checked names, for example
+`SystemLifecycleFn<ConfigOf<typeof world>, typeof world>`.
+In builder resource factories and screen definitions, TypeScript sees names
+from plugins added earlier in the chain. Add those plugins before the callback
+or share a reference.
+
 ## Explicit Processing Order
 
 Create references with `defineSystemRef` from `ecspresso`, bind a producer with
-`.withRef()`, and declare consumers with `.before(...refs)` / `.after(...refs)`.
-Calls accumulate and accept multiple tokens. A system binds one token; each
-world binds that token independently. The frozen token supplies identity, while
-its name is only diagnostic: importing the original token is required.
+`addSystem(ref)` or `.withRef(ref)`, and declare consumers with `.before(...refs)`
+or `.after(...refs)`. Calls accumulate and accept multiple tokens. A system
+binds one token. Import that original frozen value wherever it is needed.
 
 ```typescript
 import { defineSystemRef } from 'ecspresso';
@@ -385,6 +430,11 @@ world.getSystemsInGroup('rendering');               // ['renderSprites', 'render
 
 // If a system belongs to multiple groups, disabling ANY group skips the system
 ```
+
+All four controls also accept a shared `SystemGroupRef`. A string group and
+a reference with the same display name are independent. Each world tracks
+its own enabled state. `getSystemsInGroup` returns the registered labels, and
+diagnostics display the reference names.
 
 Screen gating and group disabling solve different problems. `.inScreens()`
 controls a system according to the current screen. Groups coordinate systems

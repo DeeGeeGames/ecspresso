@@ -1,4 +1,5 @@
 import ECSpresso from 'ecspresso';
+import { gameplay } from './groups';
 import { createTimerPlugin } from 'ecspresso/plugins/scripting/timers';
 import { createRenderer2DPlugin } from 'ecspresso/plugins/rendering/renderer2D';
 import { createPhysics2DPlugin } from 'ecspresso/plugins/physics/physics2D';
@@ -11,7 +12,7 @@ import type { AppComponents, AppEvents, AppResources, TimerSlot } from './types'
 type Layer = LayersOf<typeof collisionLayers>;
 
 export const game = ECSpresso.create()
-	.withPlugin(createTimerPlugin<TimerSlot, 'gameplay'>({ systemGroup: 'gameplay' }))
+	.withPlugin(createTimerPlugin<TimerSlot>({ systemGroup: gameplay }))
 	.withPlugin(createRenderer2DPlugin({
 		background: '#000000',
 		container: '#game-container',
@@ -19,17 +20,17 @@ export const game = ECSpresso.create()
 		screenScale: { width: 800, height: 600 },
 	}))
 	.withPlugin(
-		createPhysics2DPlugin<Layer, 'gameplay'>({
+		createPhysics2DPlugin<Layer>({
 			integrationPriority: 200,
-			systemGroup: 'gameplay',
+			systemGroup: gameplay,
 		}),
 	)
-	.withPlugin(createBoundsPlugin({ priority: 100, systemGroup: 'gameplay' }))
+	.withPlugin(createBoundsPlugin({ priority: 100, systemGroup: gameplay }))
 	.withPlugin(
 		createCollisionPlugin({
 			layers: collisionLayers,
 			priority: 50,
-			systemGroup: 'gameplay',
+			systemGroup: gameplay,
 		}),
 	)
 	.withPlugin(createInputPlugin())

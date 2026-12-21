@@ -7,9 +7,10 @@
  * This plugin includes transform propagation automatically.
  */
 
+import { systemGroupFor, type GroupOption, type SelectedGroup, type RequiredGroupOptions } from '../../utils/plugin-group';
 import type { Application, ApplicationOptions, Container, Sprite, Graphics } from 'pixi.js';
 import { definePlugin, type Plugin } from 'ecspresso';
-import type { ComponentsConfig, EmptyConfig, EventsConfig, ResourcesConfig, WorldConfig } from '../../type-utils';
+import type { ComponentsConfig, EmptyConfig, EventsConfig, LabelsOf, ResourcesConfig, WorldConfig } from '../../type-utils';
 import type ECSpresso from 'ecspresso';
 import {
 	createTransformPlugin,
@@ -123,14 +124,16 @@ export interface ViewportScaleResourceTypes {
 
 // ==================== Plugin Options ====================
 
+const defaultGroup = 'renderer2d';
+
 /**
  * Common options shared between both initialization modes
  */
-interface Renderer2DPluginCommonOptions<G extends string = 'renderer2d'> {
+interface Renderer2DPluginCommonOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> {
 	/** Optional custom root container (defaults to app.stage) */
 	rootContainer?: Container;
 	/** System group name (default: 'renderer2d') */
-	systemGroup?: G;
+	systemGroup?: G | undefined;
 	/** Priority for render sync system (default: 500) */
 	renderSyncPriority?: number;
 	/** Options for the included transform plugin */
@@ -154,7 +157,7 @@ interface Renderer2DPluginCommonOptions<G extends string = 'renderer2d'> {
 /**
  * Options when providing a pre-initialized PixiJS Application
  */
-export interface Renderer2DPluginAppOptions<G extends string = 'renderer2d'> extends Renderer2DPluginCommonOptions<G> {
+export interface Renderer2DPluginAppOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends Renderer2DPluginCommonOptions<G> {
 	/** The PixiJS Application instance (already initialized) */
 	app: Application;
 	pixiInit?: never;
@@ -167,7 +170,7 @@ export interface Renderer2DPluginAppOptions<G extends string = 'renderer2d'> ext
 /**
  * Options when letting the plugin create and manage the PixiJS Application
  */
-export interface Renderer2DPluginManagedOptions<G extends string = 'renderer2d'> extends Renderer2DPluginCommonOptions<G> {
+export interface Renderer2DPluginManagedOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends Renderer2DPluginCommonOptions<G> {
 	app?: never;
 	/** Container element to append the canvas to (or CSS selector string). Defaults to `document.body`.
 	 *  The canvas also auto-resizes to this element unless `width`/`height` are set or `pixiInit.resizeTo` is set explicitly. */
@@ -215,7 +218,7 @@ export interface Renderer2DPluginManagedOptions<G extends string = 'renderer2d'>
  * await ecs.initialize(); // Application created here
  * ```
  */
-export type Renderer2DPluginOptions<G extends string = 'renderer2d'> = Renderer2DPluginAppOptions<G> | Renderer2DPluginManagedOptions<G>;
+export type Renderer2DPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> = Renderer2DPluginAppOptions<G> | Renderer2DPluginManagedOptions<G>;
 
 // ==================== Helper Utilities ====================
 
@@ -415,6 +418,33 @@ export function reapplyViewportScale(pixiApp: Application): void {
 
 // ==================== Plugin Factory ====================
 
+const systemLabels = {
+	sync: 'renderer2d-sync',
+	sceneGraph: 'renderer2d-scene-graph',
+	cameraSync: 'renderer2d-camera-sync',
+	transform: 'transform-propagation' satisfies LabelsOf<ReturnType<typeof createTransformPlugin>>,
+} as const;
+type Renderer2DLabels = typeof systemLabels[keyof typeof systemLabels];
+const queryNames = {
+	sprites: 'renderer2d-sprites',
+	graphics: 'renderer2d-graphics',
+	containers: 'renderer2d-containers',
+} as const;
+type Renderer2DReactiveQueryNames = typeof queryNames[keyof typeof queryNames];
+type Renderer2DWorldConfig<R extends WorldConfig['resources'] = Renderer2DResourceTypes> =
+	ComponentsConfig<Renderer2DComponentTypes>
+	& EventsConfig<Renderer2DEventTypes>
+	& ResourcesConfig<R>;
+
+type Renderer2DPlugin<G extends GroupOption, R extends WorldConfig['resources'] = Renderer2DResourceTypes> = Plugin<
+	Renderer2DWorldConfig<R>,
+	EmptyConfig,
+	Renderer2DLabels,
+	NoInfer<Extract<SelectedGroup<G, typeof defaultGroup>, string>>,
+	never,
+	Renderer2DReactiveQueryNames
+>;
+
 /**
  * Create a 2D rendering plugin for ECSpresso.
  *
@@ -448,34 +478,28 @@ export function reapplyViewportScale(pixiApp: Application): void {
  * await ecs.initialize();
  * ```
  */
-type Renderer2DLabels = 'renderer2d-sync' | 'renderer2d-scene-graph' | 'renderer2d-camera-sync' | 'transform-propagation';
-type Renderer2DReactiveQueryNames = 'renderer2d-sprites' | 'renderer2d-graphics' | 'renderer2d-containers';
-type Renderer2DWorldConfig<R extends WorldConfig['resources'] = Renderer2DResourceTypes> =
-	ComponentsConfig<Renderer2DComponentTypes>
-	& EventsConfig<Renderer2DEventTypes>
-	& ResourcesConfig<R>;
-
-export function createRenderer2DPlugin<G extends string = 'renderer2d'>(
-	options: Renderer2DPluginOptions<G> & { screenScale: ScreenScaleOptions; camera: true }
-): Plugin<Renderer2DWorldConfig<Renderer2DResourceTypes & ViewportScaleResourceTypes & CameraResourceTypes>, EmptyConfig, Renderer2DLabels, G, never, Renderer2DReactiveQueryNames>;
-export function createRenderer2DPlugin<G extends string = 'renderer2d'>(
-	options: Renderer2DPluginOptions<G> & { screenScale: ScreenScaleOptions }
-): Plugin<Renderer2DWorldConfig<Renderer2DResourceTypes & ViewportScaleResourceTypes>, EmptyConfig, Renderer2DLabels, G, never, Renderer2DReactiveQueryNames>;
-export function createRenderer2DPlugin<G extends string = 'renderer2d'>(
-	options: Renderer2DPluginOptions<G> & { camera: true }
-): Plugin<Renderer2DWorldConfig<Renderer2DResourceTypes & CameraResourceTypes>, EmptyConfig, Renderer2DLabels, G, never, Renderer2DReactiveQueryNames>;
-export function createRenderer2DPlugin<G extends string = 'renderer2d'>(
-	options: Renderer2DPluginOptions<G>
-): Plugin<Renderer2DWorldConfig, EmptyConfig, Renderer2DLabels, G, never, Renderer2DReactiveQueryNames>;
-export function createRenderer2DPlugin<G extends string = 'renderer2d'>(
-	options: Renderer2DPluginOptions<G> & { camera?: boolean; screenScale?: ScreenScaleOptions }
-): Plugin<Renderer2DWorldConfig, EmptyConfig, Renderer2DLabels, G, never, Renderer2DReactiveQueryNames>
-| Plugin<Renderer2DWorldConfig<Renderer2DResourceTypes & CameraResourceTypes>, EmptyConfig, Renderer2DLabels, G, never, Renderer2DReactiveQueryNames>
-| Plugin<Renderer2DWorldConfig<Renderer2DResourceTypes & ViewportScaleResourceTypes>, EmptyConfig, Renderer2DLabels, G, never, Renderer2DReactiveQueryNames>
-| Plugin<Renderer2DWorldConfig<Renderer2DResourceTypes & ViewportScaleResourceTypes & CameraResourceTypes>, EmptyConfig, Renderer2DLabels, G, never, Renderer2DReactiveQueryNames> {
+export function createRenderer2DPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: RequiredGroupOptions<Renderer2DPluginOptions<G> & { screenScale: ScreenScaleOptions; camera: true }, G, typeof defaultGroup>
+): Renderer2DPlugin<G, Renderer2DResourceTypes & ViewportScaleResourceTypes & CameraResourceTypes>;
+export function createRenderer2DPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: RequiredGroupOptions<Renderer2DPluginOptions<G> & { screenScale: ScreenScaleOptions }, G, typeof defaultGroup>
+): Renderer2DPlugin<G, Renderer2DResourceTypes & ViewportScaleResourceTypes>;
+export function createRenderer2DPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: RequiredGroupOptions<Renderer2DPluginOptions<G> & { camera: true }, G, typeof defaultGroup>
+): Renderer2DPlugin<G, Renderer2DResourceTypes & CameraResourceTypes>;
+export function createRenderer2DPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: RequiredGroupOptions<Renderer2DPluginOptions<G>, G, typeof defaultGroup>
+): Renderer2DPlugin<G>;
+export function createRenderer2DPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>>(
+	...args: RequiredGroupOptions<Renderer2DPluginOptions<G> & { camera?: boolean; screenScale?: ScreenScaleOptions }, G, typeof defaultGroup>
+): Renderer2DPlugin<G>
+| Renderer2DPlugin<G, Renderer2DResourceTypes & CameraResourceTypes>
+| Renderer2DPlugin<G, Renderer2DResourceTypes & ViewportScaleResourceTypes>
+| Renderer2DPlugin<G, Renderer2DResourceTypes & ViewportScaleResourceTypes & CameraResourceTypes> {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
 		rootContainer: customRootContainer,
-		systemGroup = 'renderer2d',
 		renderSyncPriority = 500,
 		transform: transformOptions,
 		startLoop = true,
@@ -500,9 +524,9 @@ export function createRenderer2DPlugin<G extends string = 'renderer2d'>(
 		.withComponentTypes<Renderer2DComponentTypes>()
 		.withEventTypes<Renderer2DEventTypes>()
 		.withResourceTypes<PluginResourceTypes>()
-		.withLabels<Renderer2DLabels>()
-		.withGroups<G>()
-		.withReactiveQueryNames<Renderer2DReactiveQueryNames>()
+		.withLabels(...Object.values(systemLabels))
+		.withGroups(systemGroup)
+		.withReactiveQueryNames(...Object.values(queryNames))
 		.install((world) => {
 			// Entity ID -> PixiJS Container mapping for scene graph management
 			const entityToPixiObject = new Map<number, Container>();
@@ -717,7 +741,7 @@ export function createRenderer2DPlugin<G extends string = 'renderer2d'>(
 
 			// ==================== Render Sync System ====================
 			world
-				.addSystem('renderer2d-sync')
+				.addSystem(systemLabels.sync)
 				.setPriority(renderSyncPriority)
 				.inPhase('render')
 				.inGroup(systemGroup)
@@ -767,7 +791,7 @@ export function createRenderer2DPlugin<G extends string = 'renderer2d'>(
 
 			// ==================== Scene Graph Manager System ====================
 			world
-				.addSystem('renderer2d-scene-graph')
+				.addSystem(systemLabels.sceneGraph)
 				.setPriority(9999)
 				.inGroup(systemGroup)
 				.setOnInitialize(async (ecs) => {
@@ -823,7 +847,7 @@ export function createRenderer2DPlugin<G extends string = 'renderer2d'>(
 						getOrCreateLayerContainer(layerName, rootCont);
 					}
 
-					ecs.addReactiveQuery('renderer2d-sprites', {
+					ecs.addReactiveQuery(queryNames.sprites, {
 						with: ['sprite'],
 						onEnter: ({ entity }) => {
 							const pixiObject = entity.components.sprite;
@@ -835,7 +859,7 @@ export function createRenderer2DPlugin<G extends string = 'renderer2d'>(
 						},
 					});
 
-					ecs.addReactiveQuery('renderer2d-graphics', {
+					ecs.addReactiveQuery(queryNames.graphics, {
 						with: ['graphics'],
 						onEnter: ({ entity }) => {
 							const pixiObject = entity.components.graphics;
@@ -847,7 +871,7 @@ export function createRenderer2DPlugin<G extends string = 'renderer2d'>(
 						},
 					});
 
-					ecs.addReactiveQuery('renderer2d-containers', {
+					ecs.addReactiveQuery(queryNames.containers, {
 						with: ['container'],
 						onEnter: ({ entity }) => {
 							const pixiObject = entity.components.container;
@@ -934,7 +958,7 @@ export function createRenderer2DPlugin<G extends string = 'renderer2d'>(
 			// ==================== Camera Sync System (opt-in) ====================
 			if (camera) {
 				world
-					.addSystem('renderer2d-camera-sync')
+					.addSystem(systemLabels.cameraSync)
 					.setPriority(900)
 					.inPhase('render')
 					.inGroup(systemGroup)

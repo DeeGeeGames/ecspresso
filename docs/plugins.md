@@ -45,6 +45,39 @@ const game = ECSpresso.create()
   .build();
 ```
 
+## Checked registration names
+
+For public string controls, reuse the same values in the plugin declaration
+and installer. A declaration in one category leaves the other categories open.
+
+```typescript
+const label = 'track-enemies';
+const group = 'simulation';
+const query = 'visible-enemies';
+const tracker = definePlugin('tracker')
+  .withComponentTypes<{ enemy: boolean }>()
+  .withLabels(label)
+  .withGroups(group)
+  .withReactiveQueryNames(query)
+  .install(world => {
+    world.addSystem(label).inGroup(group).setProcess(trackEnemies);
+    world.addReactiveQuery(query, { with: ['enemy'], onEnter: showEnemy });
+  });
+```
+
+The installer checks string registrations, including registrations made
+through `systemScope`. Existing type arguments still work. These declarations
+describe possible names, so a conditional system may be absent at runtime.
+For a dynamic registration, pass a [reference](systems.md#controlling-application-systems)
+directly and share it with the caller.
+
+System plugins infer a custom string group from `systemGroup`. A type argument
+alone cannot set a custom runtime group. If you supply earlier type arguments
+such as timer slots, use a shared group reference to avoid repeating a string
+type argument. TypeScript uses defaults for omitted trailing type arguments,
+so the default string may remain in the type in this case. Only the supplied
+reference controls the group at runtime.
+
 ## State per installation
 
 The same plugin object can be installed into multiple worlds. Allocate mutable

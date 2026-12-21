@@ -1,3 +1,4 @@
+import { assertSystemGroup, type SystemGroup, type SystemGroupRef } from './system-group-ref';
 import type ECSpresso from "./ecspresso";
 import type { SystemDefaults } from "./system-registrar";
 import type { QueryResultEntity, QueryDefinition, System, SystemPhase } from "./types";
@@ -13,6 +14,20 @@ export function isProcessEachQuery(query: object): boolean {
 }
 type ProcessEachKey = typeof PROCESS_EACH_QUERY;
 
+// Event handlers run on the application world. Keep its checked controls without
+// requiring the application to have installer-only registration restrictions.
+type CallbackWorld<Cfg extends WorldConfig, W extends ECSpresso<Cfg>> = ECSpresso<
+	Cfg,
+	Extract<Parameters<W['removeSystem']>[0], string>,
+	Extract<Parameters<W['disableSystemGroup']>[0], string>,
+	Extract<Parameters<W['loadAssetGroup']>[0], string>,
+	Extract<Parameters<W['removeReactiveQuery']>[0], string>
+>;
+
+/** A new registration has no queries, resources or group memberships yet. */
+export type NewSystemBuilder<Cfg extends WorldConfig, World extends ECSpresso<Cfg>, Groups extends SystemGroup = string> =
+	SystemBuilder<Cfg, {}, string, never, never, {}, Groups, World>;
+
 /**
  * Builder class for creating type-safe ECS Systems with proper query inference.
  * Systems are automatically registered with their ECSpresso instance when
@@ -25,16 +40,18 @@ export class SystemBuilder<
 	SysGroups extends string = never,
 	ResourceKeys extends keyof Cfg['resources'] = never,
 	Singletons extends Record<string, QueryDefinition<Cfg['components']>> = {},
+	AllowedGroups extends SystemGroup = string,
+	World extends ECSpresso<Cfg> = ECSpresso<Cfg>,
 > {
 	private queries: Queries = {} as Queries;
 	private singletons: Singletons = {} as Singletons;
 	private processFunction?: InternalProcessFunction<Cfg, Queries, Singletons>;
-	private detachFunction?: SystemDetachFn<Cfg>;
-	private initializeFunction?: SystemLifecycleFn<Cfg>;
+	private detachFunction?: SystemDetachFn<Cfg, World>;
+	private initializeFunction?: SystemLifecycleFn<Cfg, World>;
 	private eventHandlers?: {
 		[EventName in keyof Cfg['events']]?: (ctx: {
 			data: Cfg['events'][EventName];
-			ecs: ECSpresso<Cfg>;
+			ecs: CallbackWorld<Cfg, World>;
 		}) => void;
 	};
 	private _priority = 0;
@@ -43,6 +60,7 @@ export class SystemBuilder<
 	private _before: readonly SystemRef[] = [];
 	private _after: readonly SystemRef[] = [];
 	private _groups: string[] = [];
+	private _groupRefs?: SystemGroupRef[];
 	private _inScreens?: ReadonlyArray<keyof Cfg['screens'] & string>;
 	private _excludeScreens?: ReadonlyArray<keyof Cfg['screens'] & string>;
 	private _requiredAssets?: ReadonlyArray<keyof Cfg['assets'] & string>;
@@ -103,6 +121,8 @@ export class SystemBuilder<
 		if (this._groups.length > 0) {
 			system.groups = [...this._groups];
 		}
+
+		if (this._groupRefs) system.groupRefs = [...this._groupRefs];
 
 		if (this._inScreens) {
 			system.inScreens = this._inScreens;
@@ -175,14 +195,18 @@ export class SystemBuilder<
 	/**
 	 * Add this system to a group. Systems can belong to multiple groups.
 	 * When any group a system belongs to is disabled, the system will be skipped.
-	 * @param groupName The name of the group to add the system to
+	 * @param groupName The name or shared reference of the group
 	 * @returns This SystemBuilder instance for method chaining
 	 */
-	inGroup<G extends string>(groupName: G): SystemBuilder<Cfg, Queries, Label, SysGroups | G, ResourceKeys, Singletons> {
-		if (!this._groups.includes(groupName)) {
-			this._groups.push(groupName);
+	inGroup<G extends AllowedGroups | SystemGroupRef>(groupName: G): SystemBuilder<Cfg, Queries, Label, SysGroups | Extract<G, string>, ResourceKeys, Singletons, AllowedGroups, World> {
+		assertSystemGroup(groupName);
+		if (typeof groupName === 'string') {
+			if (!this._groups.includes(groupName)) this._groups.push(groupName);
+			return this;
 		}
-		return this as any;
+		const refs = this._groupRefs ??= [];
+		if (!refs.includes(groupName)) refs.push(groupName);
+		return this;
 	}
 
 	/**
@@ -239,9 +263,16 @@ export class SystemBuilder<
 	 */
 	withResources<RK extends keyof Cfg['resources'] & string>(
 		keys: readonly RK[]
-	): SystemBuilder<Cfg, Queries, Label, SysGroups, RK, Singletons> {
+	): SystemBuilder<Cfg, Queries, Label, SysGroups, RK, Singletons, AllowedGroups, World> {
+		this._setResourceKeys(keys);
+		return this;
+	}
+
+	/** Updating this builder's key snapshot changes the resource view of subsequent callbacks. */
+	private _setResourceKeys<RK extends keyof Cfg['resources'] & string>(
+		keys: readonly RK[]
+	): asserts this is SystemBuilder<Cfg, Queries, Label, SysGroups, RK, Singletons, AllowedGroups, World> {
 		this._resourceKeys = [...keys];
-		return this as unknown as SystemBuilder<Cfg, Queries, Label, SysGroups, RK, Singletons>;
 	}
 
 	/**
@@ -256,7 +287,7 @@ export class SystemBuilder<
 	>(
 		name: QueryName extends keyof Queries | keyof Singletons ? never : QueryName,
 		definition: Definition & QueryAccess<Definition>
-	): SystemBuilder<Cfg, Queries & Record<QueryName, Definition>, Label, SysGroups, ResourceKeys, Singletons> {
+	): SystemBuilder<Cfg, Queries & Record<QueryName, Definition>, Label, SysGroups, ResourceKeys, Singletons, AllowedGroups, World> {
 		// Cast is needed because TypeScript can't preserve the type information
 		// when modifying an object property
 		const newBuilder = this as any;
@@ -285,7 +316,7 @@ export class SystemBuilder<
 	>(
 		name: SingletonName extends keyof Queries | keyof Singletons ? never : SingletonName,
 		definition: Definition & QueryAccess<Definition>
-	): SystemBuilder<Cfg, Queries, Label, SysGroups, ResourceKeys, Singletons & Record<SingletonName, Definition>> {
+	): SystemBuilder<Cfg, Queries, Label, SysGroups, ResourceKeys, Singletons & Record<SingletonName, Definition>, AllowedGroups, World> {
 		const newBuilder = this as any;
 		newBuilder.singletons = {
 			...this.singletons,
@@ -302,7 +333,7 @@ export class SystemBuilder<
 	 * @returns This SystemBuilder instance for method chaining
 	 */
 	setProcess(
-		process: SystemProcessFn<Cfg, Queries, ResourceKeys, Singletons>
+		process: SystemProcessFn<Cfg, Queries, ResourceKeys, Singletons, World>
 	): this {
 		this.processFunction = this._wrapWithResources(process as (ctx: unknown) => void);
 		return this;
@@ -348,14 +379,14 @@ export class SystemBuilder<
 	>(
 		this: [keyof Queries] extends [never]
 			? [keyof Singletons] extends [never]
-				? SystemBuilder<Cfg, Queries, Label, SysGroups, ResourceKeys, Singletons>
+				? SystemBuilder<Cfg, Queries, Label, SysGroups, ResourceKeys, Singletons, AllowedGroups, World>
 				: never
 			: never,
 		definition: Definition & QueryAccess<Definition>,
 		process: (ctx: {
 			entity: QueryResultEntity<Cfg['components'], Definition>;
 			dt: number;
-			ecs: ECSpresso<Cfg>;
+			ecs: World;
 		} & ([ResourceKeys] extends [never]
 			? {}
 			: { resources: { readonly [K in ResourceKeys]: Cfg['resources'][K] } })
@@ -366,7 +397,9 @@ export class SystemBuilder<
 		Label,
 		SysGroups,
 		ResourceKeys,
-		Singletons
+		Singletons,
+		AllowedGroups,
+		World
 	> {
 		// The conditional `this:` parameter cannot be introspected in the body — cast to access private fields.
 		const self = this as unknown as {
@@ -434,7 +467,9 @@ export class SystemBuilder<
 			Label,
 			SysGroups,
 			ResourceKeys,
-			Singletons
+			Singletons,
+			AllowedGroups,
+			World
 		>;
 	}
 
@@ -450,7 +485,7 @@ export class SystemBuilder<
 		queryName: QN,
 		callback: (ctx: {
 			entity: QueryResults<Cfg['components'], Queries>[QN][number];
-			ecs: ECSpresso<Cfg>;
+			ecs: World;
 		}) => void,
 	): this {
 		this._entityEnterHandlers[queryName] = callback;
@@ -465,7 +500,7 @@ export class SystemBuilder<
 	 * @returns This SystemBuilder instance for method chaining
 	 */
 	setOnDetach(
-		onDetach: SystemDetachFn<Cfg>
+		onDetach: SystemDetachFn<Cfg, World>
 	): this {
 		this.detachFunction = onDetach;
 		return this;
@@ -484,7 +519,7 @@ export class SystemBuilder<
 	 * @returns This SystemBuilder instance for method chaining
 	 */
 	setOnInitialize(
-		onInitialize: SystemLifecycleFn<Cfg>
+		onInitialize: SystemLifecycleFn<Cfg, World>
 	): this {
 		this.initializeFunction = onInitialize;
 		return this;
@@ -500,7 +535,7 @@ export class SystemBuilder<
 		handlers: {
 			[EventName in keyof Cfg['events']]?: (ctx: {
 				data: Cfg['events'][EventName];
-				ecs: ECSpresso<Cfg>;
+				ecs: CallbackWorld<Cfg, World>;
 			}) => void;
 		}
 	): this {
@@ -538,10 +573,11 @@ export type ProcessContext<
 	Queries extends Record<string, QueryDefinition<Cfg['components']>>,
 	ResourceKeys extends keyof Cfg['resources'] = never,
 	Singletons extends Record<string, QueryDefinition<Cfg['components']>> = {},
+	World extends ECSpresso<Cfg> = ECSpresso<Cfg>,
 > = {
 	queries: QueryResults<Cfg['components'], Queries, Singletons>;
 	dt: number;
-	ecs: ECSpresso<Cfg>;
+	ecs: World;
 } & ([ResourceKeys] extends [never]
 	? {}
 	: { resources: { readonly [K in ResourceKeys]: Cfg['resources'][K] } });
@@ -555,7 +591,8 @@ export type SystemProcessFn<
 	Queries extends Record<string, QueryDefinition<Cfg['components']>>,
 	ResourceKeys extends keyof Cfg['resources'] = never,
 	Singletons extends Record<string, QueryDefinition<Cfg['components']>> = {},
-> = (ctx: ProcessContext<Cfg, Queries, ResourceKeys, Singletons>) => void;
+	World extends ECSpresso<Cfg> = ECSpresso<Cfg>,
+> = (ctx: ProcessContext<Cfg, Queries, ResourceKeys, Singletons, World>) => void;
 
 /**
  * Internal process function used for storage on System objects.
@@ -572,15 +609,15 @@ type InternalProcessFunction<
  * Type for system lifecycle functions
  * These can be asynchronous
  */
-export type SystemLifecycleFn<Cfg extends WorldConfig> = (
-	ecs: ECSpresso<Cfg>,
+export type SystemLifecycleFn<Cfg extends WorldConfig, World extends ECSpresso<Cfg> = ECSpresso<Cfg>> = (
+	ecs: World,
 ) => void | Promise<void>;
 
 /**
  * Type for system detach callbacks. Cleanup may request world disposal through
  * the explicit control without waiting on its own completion barrier.
  */
-export type SystemDetachFn<Cfg extends WorldConfig> = (
-	ecs: ECSpresso<Cfg>,
+export type SystemDetachFn<Cfg extends WorldConfig, World extends ECSpresso<Cfg> = ECSpresso<Cfg>> = (
+	ecs: World,
 	cleanup: CleanupControl,
 ) => void | Promise<void>;

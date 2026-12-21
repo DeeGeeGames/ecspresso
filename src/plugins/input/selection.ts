@@ -14,6 +14,7 @@
  * for hit-testing. The selection box overlay remains in screen space.
  */
 
+import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
 import { Graphics } from 'pixi.js';
 import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePluginOptions } from 'ecspresso';
 import type { ComponentsConfig, ResourcesConfig } from 'ecspresso';
@@ -74,10 +75,12 @@ export const selectionSystems = Object.freeze({
 	visual: defineSystemRef('input.selection.visual'),
 });
 
+const defaultGroup = 'selection';
+
 /**
  * Configuration options for the selection plugin.
  */
-export interface SelectionPluginOptions<G extends string = 'selection'> extends BasePluginOptions<G>, SystemOrderingOptions {
+export interface SelectionPluginOptions<G extends GroupOption = GroupOption<typeof defaultGroup>> extends BasePluginOptions<G>, SystemOrderingOptions {
 	/** Minimum drag distance (px) to trigger box select vs click select (default: 5) */
 	clickThreshold?: number;
 	/** Selection box fill color (default: 0x00FF00) */
@@ -116,6 +119,11 @@ export function createSelectable(): Pick<SelectionComponentTypes, 'selectable'> 
 
 // ==================== Plugin Factory ====================
 
+const systemLabels = {
+	input: 'selection-input',
+	visual: 'selection-visual',
+} as const;
+
 /**
  * Create a selection plugin for ECSpresso.
  *
@@ -149,11 +157,12 @@ export function createSelectable(): Pick<SelectionComponentTypes, 'selectable'> 
  * });
  * ```
  */
-export function createSelectionPlugin<G extends string = 'selection', A extends string = string>(
-	options?: SelectionPluginOptions<G>
+export function createSelectionPlugin<const G extends GroupOption = GroupOption<typeof defaultGroup>, A extends string = string>(
+	...args: GroupOptions<SelectionPluginOptions<G>, G, typeof defaultGroup>
 ) {
+	const [options] = args;
+	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
-		systemGroup = 'selection',
 		priority = 100,
 		phase = 'preUpdate',
 		clickThreshold = 5,
@@ -172,8 +181,8 @@ export function createSelectionPlugin<G extends string = 'selection', A extends 
 	return definePlugin('selection')
 		.withComponentTypes<SelectionComponentTypes>()
 		.withResourceTypes<SelectionResourceTypes>()
-		.withLabels<'selection-input' | 'selection-visual'>()
-		.withGroups<G>()
+		.withLabels(...Object.values(systemLabels))
+		.withGroups(systemGroup)
 		.requires<SelectionRequires<A>>()
 		.install((world) => {
 			world.addResource('selectionState', {
@@ -184,7 +193,7 @@ export function createSelectionPlugin<G extends string = 'selection', A extends 
 			let preventContextMenu: ((e: Event) => void) | null = null;
 
 			world
-				.addSystem('selection-input')
+				.addSystem(systemLabels.input)
 				.withRef(selectionSystems.input)
 				.before(...options?.before ?? [])
 				.after(...options?.after ?? [])
@@ -324,7 +333,7 @@ export function createSelectionPlugin<G extends string = 'selection', A extends 
 
 			// Visual feedback via enter/exit callbacks — only fires on selection change
 			world
-				.addSystem('selection-visual')
+				.addSystem(systemLabels.visual)
 				.withRef(selectionSystems.visual)
 				.setPriority(priority)
 				.inPhase('render')
