@@ -171,6 +171,7 @@
 		"web games",
 		"ecs"
 	],
+	"workspaces": ["scripts"],
 	"devDependencies": {
 		"@types/bun": "latest",
 		"@types/howler": "^2.2.13",
@@ -185,8 +186,7 @@
 		"react": "^19.2.8",
 		"react-dom": "^19.2.8",
 		"three": "^0.185.1",
-		"typedoc": "^0.28.20",
-		"typescript": "6"
+		"typescript": "7.1.2"
 	},
 	"peerDependencies": {
 		"pixi.js": "^8.0.0",
@@ -218,7 +218,7 @@
 		"build:js": "bun scripts/build.ts",
 		"build": "bun build:clean && bun build:ts && bun build:js",
 		"sync:skill": "bun scripts/sync-skill.ts",
-		"check:types": "bun tsc --noEmit --skipLibCheck",
+		"check:types": "bun tsc --version && bun tsc --noEmit --skipLibCheck",
 		"check": "bun run check:types && bun test",
 		"check:examples:consumer": "bun run build && bun tsc --noEmit -p tsconfig.examples-consumer.json",
 		"check:ordering:consumer": "bun run build && bun scripts/check-system-ordering-package.ts",
@@ -230,7 +230,7 @@
 		"bench:ecs3D": "bun bench/ecs-physics3D.bench.ts",
 		"bench:narrowphase": "bun bench/narrowphase.bench.ts",
 		"bench:ecs": "bun bench/ecs-physics.bench.ts",
-		"docs": "bun run build && bun scripts/build-docs-showcase.ts && typedoc && bun scripts/build-examples.ts && bun scripts/build-changelog.ts && bun scripts/build-docs-index.ts && bun scripts/docs-analytics.ts",
+		"docs": "bun run build && bun scripts/build-docs-showcase.ts && scripts/node_modules/.bin/typedoc && bun scripts/build-examples.ts && bun scripts/build-changelog.ts && bun scripts/build-docs-index.ts && bun scripts/docs-analytics.ts",
 		"docs:serve": "bun run docs && bun scripts/serve-docs.ts",
 		"docs:check:browser": "bun scripts/docs-showcase/check-browser.mjs",
 		"version": "bun scripts/prepare-release.ts && bun scripts/sync-plugin-version.ts && git add CHANGELOG.md .claude-plugin/plugin.json .codex-plugin/plugin.json plugins/ecspresso/.codex-plugin/plugin.json",

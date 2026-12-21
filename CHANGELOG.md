@@ -2,6 +2,14 @@
 
 All notable changes to ECSpresso are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### Fixed
+
+- Entity manager queries now typecheck on TypeScript 7.1.2 while preserving
+  required and excluded component inference. The project now uses 7.1.2 for
+  typechecking and declaration emit.
+
 ## 0.28.0
 
 ### Added

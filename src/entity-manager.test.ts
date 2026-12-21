@@ -1,4 +1,5 @@
-import { expect, describe, test } from 'bun:test';
+import { expectTypeOf, expect, describe, test } from 'bun:test';
+import type { FilteredEntity } from './types';
 import EntityManager from './entity-manager';
 
 interface TestComponents {
@@ -15,6 +16,17 @@ interface TestComponents {
 
 describe('Entity Manager', () => {
 	describe('type checks', () => {
+		test('both query methods infer required, excluded and default component keys', () => {
+			const manager = new EntityManager<TestComponents>();
+			const required = ['position', 'velocity'] as const;
+			const excluded = ['health', 'damage'] as const;
+			type Matching = FilteredEntity<TestComponents, 'position' | 'velocity', 'health' | 'damage'>;
+			expectTypeOf(manager.getEntitiesWithQuery(required, excluded)).toEqualTypeOf<Matching[]>();
+			expectTypeOf(manager.getEntitiesWithQueryInto([], required, excluded)).toEqualTypeOf<Matching[]>();
+			expectTypeOf(manager.getEntitiesWithQuery()).toEqualTypeOf<FilteredEntity<TestComponents>[]>();
+			expectTypeOf(manager.getEntitiesWithQueryInto([])).toEqualTypeOf<FilteredEntity<TestComponents>[]>();
+		});
+
 		test('should allow type-safe component access', () => {
 			const entityManager = new EntityManager<TestComponents>();
 			const entity = entityManager.createEntity();
