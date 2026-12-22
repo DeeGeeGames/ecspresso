@@ -2,6 +2,14 @@
 
 All notable changes to ECSpresso are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### Added
+
+- The ECSpresso coding assistant plugin now includes `ecspresso-audit` for
+  evaluating application integration, comparing alternatives and identifying
+  potential framework gaps.
+
 ## 0.29.0
 
 ### Breaking changes

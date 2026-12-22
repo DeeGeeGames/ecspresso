@@ -104,16 +104,17 @@ operations continue to use `GITHUB_TOKEN`.
 
 ## Keep documentation and distributions aligned
 
-After editing the source, run `bun run sync:skill` to replace the entire mirror.
+After editing either skill, run `bun run sync:skill` to refresh both mirrors.
 Run `bun test scripts/skill-documentation.test.ts` for a focused distribution,
 link and example check. Keep linked files inside the skill and reachable from
 `SKILL.md`. Use simple, stable headings for section links.
 
-The source consumer skill is `skills/ecspresso/`; its distributable mirror is
-`plugins/ecspresso/skills/ecspresso/`. Update both copies together. The skill
-must reference only files bundled in that skill or stable public URLs; the npm
-package currently ships `dist` and `CHANGELOG.md`, not the repository `docs/`
-tree.
+The source directories are `skills/ecspresso/` for feature development and
+`skills/ecspresso-audit/` for evaluating an application's integration.
+Their distributable copies live under `plugins/ecspresso/skills/`. Keep each
+skill's links within its own directory or use stable public URLs. The npm
+package ships `dist` and `CHANGELOG.md` separately from the coding assistant
+plugin.
 
 The built-in plugin catalog must use exact subpaths from `package.json` exports.
 When adding, moving, or removing a plugin, update the implementation, package

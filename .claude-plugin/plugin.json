@@ -1,8 +1,8 @@
 {
-	"name": "ecspresso",
-	"description": "ECSpresso application-development skill for AI-assisted development",
-	"version": "0.29.0",
-	"author": {
-		"name": "David Granado"
-	}
+  "name": "ecspresso",
+  "description": "Build TypeScript applications with ECSpresso and audit how well the framework fits them.",
+  "version": "0.29.0",
+  "author": {
+    "name": "David Granado"
+  }
 }

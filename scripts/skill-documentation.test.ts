@@ -3,8 +3,9 @@ import { readFile, readdir } from 'node:fs/promises';
 import { dirname, relative, resolve } from 'node:path';
 
 const repositoryRoot = resolve(import.meta.dir, '..');
-const skillSourceDirectory = resolve(repositoryRoot, 'skills/ecspresso');
-const skillMirrorDirectory = resolve(repositoryRoot, 'plugins/ecspresso/skills/ecspresso');
+const skillSources = resolve(repositoryRoot, 'skills');
+const skillMirror = resolve(repositoryRoot, 'plugins/ecspresso/skills');
+const consumerSkill = resolve(skillSources, 'ecspresso');
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -54,7 +55,7 @@ function getCapturedValues(pattern: RegExp, text: string): ReadonlyArray<string>
 
 describe('distributed ECSpresso skill documentation', () => {
 	test('keeps runnable behavior examples aligned with the testing reference', async () => {
-		const reference = await readText(resolve(skillSourceDirectory, 'testing.md'));
+		const reference = await readText(resolve(consumerSkill, 'testing.md'));
 		const snippets = getCapturedValues(/```typescript\n([\s\S]*?)```/g, reference);
 		const fixtures = await Promise.all(['event-only', 'combat-boundary'].map(name =>
 			readText(resolve(repositoryRoot, `scripts/skill-examples/${name}.test.ts`)),
@@ -62,7 +63,7 @@ describe('distributed ECSpresso skill documentation', () => {
 
 		expect(snippets).toEqual(fixtures);
 
-		const authoring = await readText(resolve(skillSourceDirectory, 'plugin-authoring.md'));
+		const authoring = await readText(resolve(consumerSkill, 'plugin-authoring.md'));
 		const orderedPlugin = await readText(resolve(repositoryRoot, 'scripts/skill-examples/ordered-plugin.test.ts'));
 		expect(authoring).toContain('```typescript\n' + orderedPlugin + '```');
 	});
@@ -73,7 +74,7 @@ describe('distributed ECSpresso skill documentation', () => {
 			throw new Error('package.json must contain an exports object');
 		}
 
-		const catalog = await readText(resolve(skillSourceDirectory, 'plugins.md'));
+		const catalog = await readText(resolve(consumerSkill, 'plugins.md'));
 		const documentedPaths = getCapturedValues(
 			/^\|[^|\n]+\|\s*`(ecspresso\/plugins\/[^`]+)`\s*\|/gm,
 			catalog,
@@ -96,19 +97,21 @@ describe('distributed ECSpresso skill documentation', () => {
 	});
 
 	test('keeps the source and distributable skill copies byte-aligned', async () => {
-		const sourceFiles = await getSkillFiles(skillSourceDirectory);
-		const mirrorFiles = await getSkillFiles(skillMirrorDirectory);
+		const sourceFiles = await getSkillFiles(skillSources);
+		const mirrorFiles = await getSkillFiles(skillMirror);
 		expect(mirrorFiles).toEqual(sourceFiles);
 
 		for (const file of sourceFiles) {
-			const source = await readFile(resolve(skillSourceDirectory, file));
-			const mirror = await readFile(resolve(skillMirrorDirectory, file));
+			const source = await readFile(resolve(skillSources, file));
+			const mirror = await readFile(resolve(skillMirror, file));
 			expect(mirror.equals(source), file).toBe(true);
 		}
 	});
 
-	test('all bundled files are reachable and section links resolve', async () => {
+	test.each(['ecspresso', 'ecspresso-audit'])('%s is self-contained and all bundled links resolve', async skill => {
+		const skillSourceDirectory = resolve(skillSources, skill);
 		const files = (await getSkillFiles(skillSourceDirectory)).map(file => resolve(skillSourceDirectory, file));
+		expect(files).toContain(resolve(skillSourceDirectory, 'SKILL.md'));
 		const pages = new Map(await Promise.all(files.filter(file => file.endsWith('.md'))
 			.map(async file => [file, await readLinks(file)] as const)));
 		const reachable = new Set([resolve(skillSourceDirectory, 'SKILL.md')]);

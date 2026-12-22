@@ -1,12 +1,18 @@
 import { cp, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
-const source = resolve(import.meta.dir, '../skills/ecspresso');
-const mirror = resolve(import.meta.dir, '../plugins/ecspresso/skills/ecspresso');
+const source = resolve(import.meta.dir, '../skills');
+const mirror = resolve(import.meta.dir, '../plugins/ecspresso/skills');
 
-// Check the source before replacing the generated distribution, including stale files.
-if (!await Bun.file(resolve(source, 'SKILL.md')).exists()) {
-	throw new Error('Missing ECSpresso skill source');
+// Check both sources before replacing either generated copy.
+const skills = ['ecspresso', 'ecspresso-audit'];
+for (const name of skills) {
+	if (!await Bun.file(resolve(source, name, 'SKILL.md')).exists()) {
+		throw new Error(`Missing skill source for ${name}`);
+	}
 }
-await rm(mirror, { recursive: true, force: true });
-await cp(source, mirror, { recursive: true });
+for (const name of skills) {
+	const destination = resolve(mirror, name);
+	await rm(destination, { recursive: true, force: true });
+	await cp(resolve(source, name), destination, { recursive: true });
+}
