@@ -1,30 +1,30 @@
 {
-	"name": "ecspresso",
-	"version": "0.29.0",
-	"description": "ECSpresso application-development skill for AI-assisted development",
-	"author": {
-		"name": "David Granado"
-	},
-	"homepage": "https://ecspresso.deegeegames.com/",
-	"repository": "https://github.com/DeeGeeGames/ecspresso",
-	"keywords": [
-		"ecs",
-		"ecspresso",
-		"game development",
-		"typescript"
-	],
-	"skills": "./skills/",
-	"interface": {
-		"displayName": "ECSpresso",
-		"shortDescription": "Use ECSpresso correctly in TypeScript game projects.",
-		"longDescription": "Adds version-aware ECSpresso guidance for changing application systems, tracing dependencies, validating behavior, and using built-in plugins.",
-		"developerName": "David Granado",
-		"category": "Productivity",
-		"capabilities": [
-			"Write",
-			"Review"
-		],
-		"websiteURL": "https://ecspresso.deegeegames.com/",
-		"defaultPrompt": "Help me build an ECSpresso game feature."
-	}
+  "name": "ecspresso",
+  "version": "0.29.0",
+  "description": "Build TypeScript applications with ECSpresso and audit how well the framework fits them.",
+  "author": {
+    "name": "David Granado"
+  },
+  "homepage": "https://ecspresso.deegeegames.com/",
+  "repository": "https://github.com/DeeGeeGames/ecspresso",
+  "keywords": [
+    "ecs",
+    "ecspresso",
+    "game development",
+    "typescript"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "ECSpresso",
+    "shortDescription": "Build and audit ECSpresso integrations.",
+    "longDescription": "Use version-aware guidance to implement game features or evaluate an existing integration. Compare alternatives, check built-in plugin fit and identify framework gaps.",
+    "developerName": "David Granado",
+    "category": "Productivity",
+    "capabilities": [
+      "Write",
+      "Review"
+    ],
+    "websiteURL": "https://ecspresso.deegeegames.com/",
+    "defaultPrompt": "Help me build an ECSpresso game feature."
+  }
 }

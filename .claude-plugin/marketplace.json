@@ -1,14 +1,14 @@
 {
-	"name": "ecspresso",
-	"owner": {
-		"name": "David Granado"
-	},
-	"description": "ECSpresso application-development guidance for supported coding assistants",
-	"plugins": [
-		{
-			"name": "ecspresso",
-			"source": "./",
-			"description": "ECSpresso application-development skill for AI-assisted development"
-		}
-	]
+  "name": "ecspresso",
+  "owner": {
+    "name": "David Granado"
+  },
+  "description": "Build TypeScript applications with ECSpresso and audit how well the framework fits them.",
+  "plugins": [
+    {
+      "name": "ecspresso",
+      "source": "./",
+      "description": "Build TypeScript applications with ECSpresso and audit how well the framework fits them."
+    }
+  ]
 }

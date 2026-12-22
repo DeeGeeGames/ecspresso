@@ -93,17 +93,22 @@ world.update(1/60);
 
 ## AI coding assistant skills
 
-ECSpresso ships a consumer skill that teaches supported coding assistants the
-library's application patterns, APIs, and built-in plugins. Install the plugin
-to get ECSpresso-aware assistance in projects that use the library:
+The ECSpresso coding assistant plugin includes two skills for applications.
+
+- [`ecspresso`](./skills/ecspresso/SKILL.md) helps build and change features
+  using the library's APIs and built-in plugins.
+- [`ecspresso-audit`](./skills/ecspresso-audit/SKILL.md) evaluates how well the
+  framework fits an application. Ask which workarounds the installed release
+  can replace, whether a plugin would help, or how to compare two approaches.
+
+Install both through the same marketplace entry.
 
 ```
 /plugin marketplace add DeeGeeGames/ecspresso
 /plugin install ecspresso@ecspresso
 ```
 
-The consumer skill sources live under
-[`skills/ecspresso/`](./skills/ecspresso/); plugin and marketplace metadata are
+Plugin and marketplace metadata are
 in [`.claude-plugin/`](./.claude-plugin/) and
 [`.codex-plugin/`](./.codex-plugin/). ECSpresso repository contributors should
 instead follow [`AGENTS.md`](./AGENTS.md),
