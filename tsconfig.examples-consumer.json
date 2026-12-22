@@ -1,8 +1,7 @@
 {
 	"extends": "./tsconfig.json",
 	"compilerOptions": {
-		"paths": {},
-		"noEmit": true
+		"paths": {}
 	},
 	"include": ["examples/**/*.ts", "examples/**/*.tsx"],
 	"exclude": ["**/node_modules", "examples/**/pkg/**"]

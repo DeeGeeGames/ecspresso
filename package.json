@@ -6,6 +6,9 @@
 	"types": "dist/index.d.ts",
 	"homepage": "https://ecspresso.deegeegames.com/",
 	"description": "A minimal Entity-Component-System library for typescript and javascript.",
+	"engines": {
+		"node": ">=26.0.0"
+	},
 	"sideEffects": false,
 	"exports": {
 		".": {
@@ -220,9 +223,9 @@
 		"build:js": "bun scripts/build.ts",
 		"build": "bun build:clean && bun build:ts && bun build:js",
 		"sync:skill": "bun scripts/sync-skill.ts",
-		"check:types": "bun tsc --version && bun tsc --noEmit --skipLibCheck",
+		"check:types": "bun tsc --version && bun tsc",
 		"check": "bun run check:types && bun test",
-		"check:examples:consumer": "bun run build && bun tsc --noEmit -p tsconfig.examples-consumer.json",
+		"check:examples:consumer": "bun run build && bun tsc -p tsconfig.examples-consumer.json",
 		"check:ordering:consumer": "bun run build && bun scripts/check-system-ordering-package.ts",
 		"test:browser:build": "bun build browser-tests/disposal-regression.ts --target=browser --outfile=browser-tests/disposal-regression.js",
 		"test:browser:renderers:build": "bun build browser-tests/renderer-lifecycle.ts --target=browser --outfile=browser-tests/renderer-lifecycle.js",

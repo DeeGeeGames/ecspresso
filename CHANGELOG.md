@@ -2,6 +2,18 @@
 
 All notable changes to ECSpresso are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### Breaking changes
+
+- ECSpresso now uses `Map.prototype.getOrInsert()` and `Map.prototype.getOrInsertComputed()`. Target Chrome or Edge 145+, Firefox 144+, or Safari 26.2+.
+- Running ECSpresso in Node.js now requires Node.js 26 or later. Upgrade headless test runners or use Bun 1.2.20+.
+
+### Changed
+
+- Simplified world builder and plugin requirement types while preserving inference.
+- CI now checks the examples against the built package declarations and runs the packaged ordering consumer on Node.js 26.
+
 ## 0.28.1
 
 ### Fixed

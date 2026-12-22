@@ -3,6 +3,10 @@ import type { Entity, FilteredEntity, RemoveEntityOptions, HierarchyEntry, Hiera
 import HierarchyManager from "./hierarchy-manager";
 import QueryCache from "./query-cache";
 
+function createComponentIndex(): Set<number> {
+	return new Set();
+}
+
 /** Returns true if any component index in `changedIdx` was modified after `threshold`. */
 function hasChangedComponentFlat(
 	arr: Uint32Array | undefined,
@@ -207,9 +211,8 @@ class EntityManager<ComponentTypes> {
 		const ids = this.componentIndices.get(key);
 		if (!ids?.size) return;
 		this.retainedDisposers ??= new Map();
-		const retained = this.retainedDisposers.get(key) ?? new Map<number, typeof dispose>();
-		for (const id of ids) if (!retained.has(id)) retained.set(id, dispose);
-		this.retainedDisposers.set(key, retained);
+		const retained = this.retainedDisposers.getOrInsertComputed(key, () => new Map<number, typeof dispose>());
+		for (const id of ids) retained.getOrInsert(id, dispose);
 	}
 
 	/**
@@ -254,10 +257,7 @@ class EntityManager<ComponentTypes> {
 		entity.components[componentName] = data;
 
 		// Update component index
-		if (!this.componentIndices.has(componentName)) {
-			this.componentIndices.set(componentName, new Set());
-		}
-		this.componentIndices.get(componentName)?.add(entity.id);
+		this.componentIndices.getOrInsertComputed(componentName, createComponentIndex).add(entity.id);
 		// Trigger added callbacks (index-based iteration; unsubscribe nulls slots, compacted after)
 		const callbacks = this.addedCallbacks.get(componentName);
 		if (callbacks) {
@@ -538,12 +538,7 @@ class EntityManager<ComponentTypes> {
 	): () => void {
 		this.assertOpen('register a component-added handler');
 		const widened = handler as ComponentCallback<ComponentTypes>;
-		let list = this.addedCallbacks.get(componentName);
-		if (!list) {
-			list = new CallbackList();
-			this.addedCallbacks.set(componentName, list);
-		}
-		list.add(widened);
+		this.addedCallbacks.getOrInsertComputed(componentName, () => new CallbackList()).add(widened);
 		return () => {
 			this.addedCallbacks.get(componentName)?.remove(widened);
 		};
@@ -561,12 +556,7 @@ class EntityManager<ComponentTypes> {
 	): () => void {
 		this.assertOpen('register a component-removed handler');
 		const widened = handler as ComponentCallback<ComponentTypes>;
-		let list = this.removedCallbacks.get(componentName);
-		if (!list) {
-			list = new CallbackList();
-			this.removedCallbacks.set(componentName, list);
-		}
-		list.add(widened);
+		this.removedCallbacks.getOrInsertComputed(componentName, () => new CallbackList()).add(widened);
 		return () => {
 			this.removedCallbacks.get(componentName)?.remove(widened);
 		};
@@ -709,11 +699,7 @@ class EntityManager<ComponentTypes> {
 			this._idxCache0Idx = idx;
 			return idx;
 		}
-		let idx = this.componentNameToIdx.get(componentName);
-		if (idx === undefined) {
-			idx = this.componentNameToIdx.size;
-			this.componentNameToIdx.set(componentName, idx);
-		}
+		const idx = this.componentNameToIdx.getOrInsert(componentName, this.componentNameToIdx.size);
 		this._idxCache1Name = this._idxCache0Name;
 		this._idxCache1Idx = this._idxCache0Idx;
 		this._idxCache0Name = componentName;

@@ -159,15 +159,9 @@ type RequirementSlotSatisfied<
 	// Requirements are writable through the world passed to a plugin, so the
 	// required values must be exactly the values supplied by the world. Extra
 	// accumulated keys remain valid; only the required key set is compared.
-	? {
+	? ExactlyCompatible<{
 		[K in keyof Required]: Accumulated[K & keyof Accumulated];
-	} extends infer AccumulatedRequired
-		? [AccumulatedRequired] extends [Required]
-			? [Required] extends [AccumulatedRequired]
-				? true
-				: false
-			: false
-		: false
+	}, Required>
 	: false;
 
 /**

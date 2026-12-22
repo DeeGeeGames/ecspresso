@@ -34,6 +34,11 @@ See [CHANGELOG.md](./CHANGELOG.md) for recent changes, including breaking change
 npm install ecspresso
 ```
 
+Use a [modern browser](./docs/getting-started.md#runtime-requirements) with
+`Map.prototype.getOrInsert()` and `Map.prototype.getOrInsertComputed()`.
+Running ECSpresso in Node.js requires **Node.js 26 or later**, including for
+headless simulations and tests.
+
 ## Quick Start
 
 ```typescript

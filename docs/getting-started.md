@@ -23,6 +23,17 @@ npm install ecspresso react
 
 TypeScript 5.x or later is recommended. JavaScript projects work without it.
 
+## Runtime requirements
+
+ECSpresso uses [`Map.prototype.getOrInsert()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/getOrInsert)
+and [`Map.prototype.getOrInsertComputed()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/getOrInsertComputed)
+for component indexes and subscriptions. Use Chrome or Edge 145+, Firefox 144+,
+or Safari 26.2+. For embedded games, check the browser engine bundled with your app.
+
+Running ECSpresso in Node.js requires **Node.js 26 or later**. This includes
+headless simulations and tests. Bun 1.2.20+ also supports both Map methods.
+Compiling TypeScript for an older target does not supply them.
+
 ## Quick Start
 
 ```typescript
