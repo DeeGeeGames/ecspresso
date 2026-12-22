@@ -85,6 +85,10 @@ The CI workflow runs independent `test`, `typecheck`, and `build` jobs on pull
 requests to `master`, pushes to `master`, and merge-group events. The `build`
 job runs `bun run check:examples:consumer` to build the package and check the
 examples against its emitted declarations with source aliases disabled.
+It then runs the packaged ordering consumer on Node.js 26 using that same
+build. To run the ordering check locally from a clean checkout, use
+`bun run check:ordering:consumer` with Node.js 26 or later on your PATH.
+
 All three checks must pass before human merges. The active repository ruleset
 requires checks from GitHub Actions and an up-to-date branch, with no human
 or admin bypass. The ruleset is configured in GitHub repository settings,

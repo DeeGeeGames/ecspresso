@@ -18,7 +18,8 @@ omits repository docs. A newer skill alone is no reason to upgrade a game.
 
 When upgrading to a release that requires the 2026 Map methods, check
 `Map.prototype.getOrInsert` and `Map.prototype.getOrInsertComputed` in the
-target browsers, embedded webviews and headless test runtimes.
+target browsers and embedded webviews. Running these releases in Node.js
+requires version 26 or later, including for headless simulations and tests.
 
 For a read-only check, run the [installation inspector](scripts/inspect-installation.ts)
 from the consuming package root with Bun. Substitute this skill's directory
