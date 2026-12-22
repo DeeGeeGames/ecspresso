@@ -1,6 +1,6 @@
 {
 	"name": "ecspresso",
-	"version": "0.28.1",
+	"version": "0.29.0",
 	"description": "ECSpresso application-development skill for AI-assisted development",
 	"author": {
 		"name": "David Granado"
