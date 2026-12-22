@@ -28,6 +28,9 @@ type KnownNames<N extends string> = [N] extends [never] ? string : N;
 type BuilderWorld<Cfg extends WorldConfig, L extends string, G extends string, A extends string, Q extends string> =
 	ECSpresso<Cfg, KnownNames<L>, KnownNames<G>, KnownNames<A>, KnownNames<Q>>;
 
+type FinalizedWorld<Cfg extends WorldConfig, L extends string, G extends string, A extends string, Q extends string> =
+	BuilderWorld<FinalizeBuiltinResources<Cfg, KnownNames<A>>, L, G, A, Q>;
+
 type ScreenSetup<Cfg extends WorldConfig> = {
 	readonly components: Cfg['components'];
 	readonly events: Cfg['events'];
@@ -312,11 +315,8 @@ export class ECSpressoBuilder<
 	/**
 		* Complete the build process and return the built ECSpresso instance
 	*/
-	build(): BuilderWorld<
-		FinalizeBuiltinResources<Cfg, KnownNames<AssetGroupNames>>,
-		Labels, Groups, AssetGroupNames, ReactiveQueryNames
-	> {
-		const ecspresso = new ECSpresso() as ECSpresso<Cfg>;
+	build(): FinalizedWorld<Cfg, Labels, Groups, AssetGroupNames, ReactiveQueryNames> {
+		const ecspresso: FinalizedWorld<Cfg, Labels, Groups, AssetGroupNames, ReactiveQueryNames> = new ECSpresso();
 
 		try {
 			this.configureWorld(ecspresso);
@@ -325,16 +325,10 @@ export class ECSpressoBuilder<
 			throw new PluginInstallationError(error, ecspresso.dispose());
 		}
 
-		return ecspresso as unknown as ECSpresso<
-			FinalizeBuiltinResources<Cfg, [AssetGroupNames] extends [never] ? string : AssetGroupNames>,
-			[Labels] extends [never] ? string : Labels,
-			[Groups] extends [never] ? string : Groups,
-			[AssetGroupNames] extends [never] ? string : AssetGroupNames,
-			[ReactiveQueryNames] extends [never] ? string : ReactiveQueryNames
-		>;
+		return ecspresso;
 	}
 
-	private configureWorld(ecspresso: ECSpresso<Cfg>): void {
+	private configureWorld(ecspresso: FinalizedWorld<Cfg, Labels, Groups, AssetGroupNames, ReactiveQueryNames>): void {
 		// Opt-out flips the default from track-all (null bitmap) to track-none
 		// (empty bitmap) before plugins install. Plugin `changed:` filters that
 		// auto-subscribe still register on top, so legitimate consumers keep

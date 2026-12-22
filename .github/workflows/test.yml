@@ -39,4 +39,5 @@ jobs:
         with:
           bun-version: latest
       - run: bun install --frozen-lockfile
-      - run: bun run build
+      - name: Build the package and typecheck examples against its declarations
+        run: bun run check:examples:consumer

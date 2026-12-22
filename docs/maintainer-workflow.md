@@ -82,11 +82,13 @@ when changing the npm file allowlist or published artifacts.
 ## CI and merge requirements
 
 The CI workflow runs independent `test`, `typecheck`, and `build` jobs on pull
-requests to `master`, pushes to `master`, and merge-group events. All three
-checks must pass before human merges. The active repository ruleset requires
-checks from GitHub Actions and an up-to-date branch, with no human or admin
-bypass. The ruleset is configured in GitHub repository settings, separately
-from workflow YAML.
+requests to `master`, pushes to `master`, and merge-group events. The `build`
+job runs `bun run check:examples:consumer` to build the package and check the
+examples against its emitted declarations with source aliases disabled.
+All three checks must pass before human merges. The active repository ruleset
+requires checks from GitHub Actions and an up-to-date branch, with no human
+or admin bypass. The ruleset is configured in GitHub repository settings,
+separately from workflow YAML.
 
 The release workflow uses the write-enabled `ECSpresso automated releases`
 deploy key through the `RELEASE_DEPLOY_KEY` Actions secret to push its version

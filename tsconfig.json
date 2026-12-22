@@ -19,7 +19,6 @@
 		"strict": true,
 		"skipLibCheck": true,
 		"noFallthroughCasesInSwitch": true,
-		"noImplicitAny": true,
 		"noUncheckedIndexedAccess": true,
 
 		// Some stricter flags (disabled by default)
