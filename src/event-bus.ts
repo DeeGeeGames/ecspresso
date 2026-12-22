@@ -66,16 +66,13 @@ class EventBus<EventTypes> {
 			throw new Error('EventBus is closed');
 		}
 
-		const handlers = this.handlers.get(eventType) ?? [];
-		this.handlers.set(eventType, handlers);
-
-		const handler: EventHandler<any> = {
+		const handler: EventHandler<EventTypes[E]> = {
 			callback,
 			once,
 			active: true,
 		};
 
-		handlers.push(handler);
+		this.handlers.getOrInsertComputed(eventType, () => []).push(handler);
 
 		// Return unsubscribe function
 		return () => {
