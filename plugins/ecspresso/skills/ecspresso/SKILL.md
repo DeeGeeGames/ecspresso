@@ -16,10 +16,11 @@ mismatch or upgrade, check the application's
 lockfile, installed declarations and installed `CHANGELOG.md`. The npm package
 omits repository docs. A newer skill alone is no reason to upgrade a game.
 
-When upgrading to a release that requires the 2026 Map methods, check
-`Map.prototype.getOrInsert` and `Map.prototype.getOrInsertComputed` in the
-target browsers and embedded webviews. Running these releases in Node.js
-requires version 26 or later, including for headless simulations and tests.
+ECSpresso 0.29.0 requires `Map.prototype.getOrInsert` and
+`Map.prototype.getOrInsertComputed`. Version 0.29.1 removes that requirement
+and supports stable desktop Chrome releases from the preceding 18 months.
+Check embedded webview versions separately. Both releases require Node.js 26+
+when running in Node, including for headless simulations and tests.
 
 For a read-only check, run the [installation inspector](scripts/inspect-installation.ts)
 from the consuming package root with Bun. Substitute this skill's directory

@@ -1,4 +1,5 @@
 import { frameCounts, type FrameWork } from './frame-diagnostics';
+import { getOrInsert, getOrInsertComputed } from './utils/map-insertion';
 import type { Entity, FilteredEntity, RemoveEntityOptions, HierarchyEntry, HierarchyIteratorOptions } from "./types";
 import HierarchyManager from "./hierarchy-manager";
 import QueryCache from "./query-cache";
@@ -211,8 +212,8 @@ class EntityManager<ComponentTypes> {
 		const ids = this.componentIndices.get(key);
 		if (!ids?.size) return;
 		this.retainedDisposers ??= new Map();
-		const retained = this.retainedDisposers.getOrInsertComputed(key, () => new Map<number, typeof dispose>());
-		for (const id of ids) retained.getOrInsert(id, dispose);
+		const retained = getOrInsertComputed(this.retainedDisposers, key, () => new Map<number, typeof dispose>());
+		for (const id of ids) getOrInsert(retained, id, dispose);
 	}
 
 	/**
@@ -257,7 +258,7 @@ class EntityManager<ComponentTypes> {
 		entity.components[componentName] = data;
 
 		// Update component index
-		this.componentIndices.getOrInsertComputed(componentName, createComponentIndex).add(entity.id);
+		getOrInsertComputed(this.componentIndices, componentName, createComponentIndex).add(entity.id);
 		// Trigger added callbacks (index-based iteration; unsubscribe nulls slots, compacted after)
 		const callbacks = this.addedCallbacks.get(componentName);
 		if (callbacks) {
@@ -538,7 +539,7 @@ class EntityManager<ComponentTypes> {
 	): () => void {
 		this.assertOpen('register a component-added handler');
 		const widened = handler as ComponentCallback<ComponentTypes>;
-		this.addedCallbacks.getOrInsertComputed(componentName, () => new CallbackList()).add(widened);
+		getOrInsertComputed(this.addedCallbacks, componentName, () => new CallbackList()).add(widened);
 		return () => {
 			this.addedCallbacks.get(componentName)?.remove(widened);
 		};
@@ -556,7 +557,7 @@ class EntityManager<ComponentTypes> {
 	): () => void {
 		this.assertOpen('register a component-removed handler');
 		const widened = handler as ComponentCallback<ComponentTypes>;
-		this.removedCallbacks.getOrInsertComputed(componentName, () => new CallbackList()).add(widened);
+		getOrInsertComputed(this.removedCallbacks, componentName, () => new CallbackList()).add(widened);
 		return () => {
 			this.removedCallbacks.get(componentName)?.remove(widened);
 		};
@@ -699,7 +700,7 @@ class EntityManager<ComponentTypes> {
 			this._idxCache0Idx = idx;
 			return idx;
 		}
-		const idx = this.componentNameToIdx.getOrInsert(componentName, this.componentNameToIdx.size);
+		const idx = getOrInsert(this.componentNameToIdx, componentName, this.componentNameToIdx.size);
 		this._idxCache1Name = this._idxCache0Name;
 		this._idxCache1Idx = this._idxCache0Idx;
 		this._idxCache0Name = componentName;

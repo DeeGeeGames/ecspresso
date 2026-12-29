@@ -25,14 +25,15 @@ TypeScript 5.x or later is recommended. JavaScript projects work without it.
 
 ## Runtime requirements
 
-ECSpresso uses [`Map.prototype.getOrInsert()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/getOrInsert)
-and [`Map.prototype.getOrInsertComputed()`](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Map/getOrInsertComputed)
-for component indexes and subscriptions. Use Chrome or Edge 145+, Firefox 144+,
-or Safari 26.2+. For embedded games, check the browser engine bundled with your app.
+ECSpresso supports stable desktop Chrome releases from the preceding 18 months.
+Run `npx browserslist@latest 'last 1.5 years and Chrome >= 1'` to list the
+supported milestones, newest first. Other browser targets are Edge 145+,
+Firefox 144+ and Safari 26.2+. For embedded games, check the browser engine
+bundled with your app.
 
-Running ECSpresso in Node.js requires **Node.js 26 or later**. This includes
-headless simulations and tests. Bun 1.2.20+ also supports both Map methods.
-Compiling TypeScript for an older target does not supply them.
+ECSpresso 0.29.0 required native Map insertion methods. Upgrade to 0.29.1
+or later to use plugins and component callbacks without a Map polyfill.
+For headless simulations and tests, use **Node.js 26 or later** or Bun 1.2.20+.
 
 ## Quick Start
 

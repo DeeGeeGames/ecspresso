@@ -1,4 +1,5 @@
 import { Glob } from 'bun';
+import browserslist from 'browserslist';
 
 const pluginEntryPoints = Array.from(
 	new Glob('src/plugins/**/*.ts').scanSync('.')
@@ -22,6 +23,15 @@ if (!result.success) {
 	console.error('Build failed:');
 	result.logs.forEach((log) => console.error(log));
 	process.exit(1);
+}
+
+// ES-Check cannot always infer Map receivers in minified code, e.g. during plugin rollback.
+if (browserslist('browserslist config and Chrome < 145').length) {
+	for (const output of result.outputs) {
+		if (!output.path.endsWith('.js')) continue;
+		const method = (await output.text()).match(/\bgetOrInsert(?:Computed)?\b/);
+		if (method) throw new Error(`${output.path} uses ${method[0]}, which requires Chrome 145`);
+	}
 }
 
 function formatSize(bytes: number): string {
