@@ -102,6 +102,27 @@ this exception before adding another write-enabled key. To rotate the release
 key, replace the deploy key and Actions secret together. Other release API
 operations continue to use `GITHUB_TOKEN`.
 
+## Chrome compatibility
+
+`.browserslistrc` selects stable desktop Chrome milestones released in the
+preceding 18 months. Run `bun run browserslist` after installing dependencies.
+The last line is the oldest supported milestone. The cutoff advances with
+the date. Release dates come from the locked `caniuse-lite` package.
+Refresh the data monthly with `bunx update-browserslist-db@latest` for
+`bun.lock` and `npm update --package-lock-only caniuse-lite` for
+`package-lock.json`. Review and commit both lockfile changes together.
+
+`bun run build` checks the syntax and recognized ECMAScript features of all
+emitted JavaScript with ES-Check against that window. While Chrome versions
+before 145 are supported, it also checks for both Map insertion methods by
+name because minification can hide the receiver type. CI runs a plugin
+that registers component and event handlers against the built core, using
+Chrome for Testing at the oldest milestone and current Stable. Stable is
+resolved independently of the lockfiles. To repeat the runtime check locally
+after building, pass installed Chrome executables to
+`bun run check:chrome:consumer /path/to/oldest/chrome /path/to/stable/chrome`.
+Exercise additional affected browser APIs directly when changing a plugin.
+
 ## Keep documentation and distributions aligned
 
 After editing either skill, run `bun run sync:skill` to refresh both mirrors.

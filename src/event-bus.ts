@@ -1,4 +1,5 @@
 import { frameCounts, type FrameWork } from './frame-diagnostics';
+import { getOrInsertComputed } from './utils/map-insertion';
 
 interface EventHandler<T> {
 	callback: (data: T) => void;
@@ -72,7 +73,7 @@ class EventBus<EventTypes> {
 			active: true,
 		};
 
-		this.handlers.getOrInsertComputed(eventType, () => []).push(handler);
+		getOrInsertComputed(this.handlers, eventType, () => []).push(handler);
 
 		// Return unsubscribe function
 		return () => {

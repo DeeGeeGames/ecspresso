@@ -10,6 +10,13 @@ All notable changes to ECSpresso are documented here. Format loosely follows [Ke
   evaluating application integration, comparing alternatives and identifying
   potential framework gaps.
 
+### Fixed
+
+- Fixed plugin startup and event subscriptions on Chrome 143 and other
+  browsers without `Map.prototype.getOrInsert` and `getOrInsertComputed`.
+  ECSpresso now supports stable desktop Chrome releases from the preceding
+  18 months without a polyfill. Other runtime requirements are unchanged.
+
 ## 0.29.0
 
 ### Breaking changes

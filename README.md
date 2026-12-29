@@ -34,10 +34,16 @@ See [CHANGELOG.md](./CHANGELOG.md) for recent changes, including breaking change
 npm install ecspresso
 ```
 
-Use a [modern browser](./docs/getting-started.md#runtime-requirements) with
-`Map.prototype.getOrInsert()` and `Map.prototype.getOrInsertComputed()`.
-Running ECSpresso in Node.js requires **Node.js 26 or later**, including for
-headless simulations and tests.
+ECSpresso supports stable desktop Chrome releases from the preceding 18 months,
+Edge 145+, Firefox 144+, Safari 26.2+, **Node.js 26+** and Bun 1.2.20+.
+No Map polyfill is needed. To see the oldest supported Chrome milestone,
+read the last line of the [Browserslist](https://github.com/browserslist/browserslist)
+query below. The [maintainer guide](https://github.com/DeeGeeGames/ecspresso/blob/master/docs/maintainer-workflow.md#chrome-compatibility)
+explains the CI checks and how to refresh the release data.
+
+```sh
+npx browserslist@latest 'last 1.5 years and Chrome >= 1'
+```
 
 ## Quick Start
 
