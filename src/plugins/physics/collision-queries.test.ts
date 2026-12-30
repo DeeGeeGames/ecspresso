@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import ECSpresso from '../../ecspresso';
 import {
-	castShape, overlapsBeam, overlapsShape, createCollisionPlugin, createColliderQuery,
+	castShape, beamEntry, overlapsBeam, overlapsShape, createCollisionPlugin, createColliderQuery,
 	defineCollisionLayers, type ColliderHit, type LayersOf,
 } from './collision';
 import { createTransform, createTransformPlugin } from '../spatial/transform';
@@ -106,4 +106,82 @@ test('decimal tangents and endpoint hits survive rounding at grid boundaries', a
 	} finally {
 		await world.dispose();
 	}
+});
+
+test('strict box sweeps require an interval inside, with the same entry for both query paths', async () => {
+	const target = { position: { x: 50, y: 0 }, shape: { width: 2, height: 10 } };
+	const mover = { width: 4, height: 4 };
+	for (const indexed of [false, true]) {
+		const builder = ECSpresso.create().withPlugin(createTransformPlugin()).withPlugin(createCollisionPlugin({ layers }));
+		if (indexed) builder.withPlugin(createSpatialIndexPlugin({ cellSize: 16 }));
+		const world = builder.build();
+		try {
+			world.spawn({ ...createTransform(50, 0), aabbCollider: target.shape });
+			world.update(0);
+			const query = createColliderQuery(world);
+			for (const [x, end, y, inclusive, strict] of [
+				[0, 100, 7, 0.47, undefined],
+				[47, -53, 0, 0, undefined],
+				[0, 47, 0, 1, undefined],
+				[0, 100, 6, 0.47, 0.47],
+				[47, 147, 0, 0, 0],
+				[50, 50, 0, 0, 0],
+				[100, 0, 7 - 1e-12, 0.47, 0.47],
+			] as const) {
+				const cast = { from: { x, y }, to: { x: end, y }, shape: mover };
+				const hit = castShape(cast, target);
+				expect(hit?.fraction).toBe(inclusive);
+				const inside = castShape({ ...cast, strict: true }, target);
+				expect(inside).toEqual(strict === undefined ? undefined : hit);
+				expect(query({ ...cast, strict: true })[0]?.fraction).toBe(strict);
+			}
+		} finally {
+			await world.dispose();
+		}
+	}
+});
+
+test('strict round contacts exclude a single tangent or endpoint but retain thin cuts', () => {
+	const strict = true;
+	const target = { position: { x: 0, y: 0 }, shape: { width: 2, height: 2 } };
+	// A 3-4-5 normal touches the top-right corner at (4,5).
+	const graze = { from: { x: 0, y: 8 }, to: { x: 8, y: 2 }, shape: { radius: 5 } };
+	expect(castShape(graze, target)?.fraction).toBe(0.5);
+	expect(castShape({ ...graze, strict }, target)).toBeUndefined();
+	expect(castShape({ from, to: { x: 4, y: 0 }, strict }, disk)).toBeUndefined();
+	expect(castShape({ from: { x: 4, y: 0 }, to, strict }, disk)?.fraction).toBe(0);
+	expect(castShape({ from: { x: 4, y: 0 }, to: from, strict }, disk)).toBeUndefined();
+	expect(castShape({ from: { x: -1, y: 0 }, to: { x: -0.2, y: 0 }, strict },
+		{ position: from, shape: { radius: 0.2 } })).toBeUndefined();
+	expect(castShape({ from: { x: -199, y: 241 }, to: { x: 241, y: 199 }, strict },
+		{ position: from, shape: { radius: 221 } })).toBeUndefined();
+	const y = 1 - 1e-12;
+	expect(castShape({ from: { x: 0, y }, to: { x: 10, y }, strict }, disk)?.fraction).toBeLessThan(0.5);
+	expect(castShape({ from, to, strict }, { position: disk.position, shape: { radius: 0 } })).toBeUndefined();
+});
+
+test('flat-ended beam entry clips the target to both the width and length', () => {
+	const square = { position: { x: 5, y: 0 }, shape: { width: 2, height: 2, offsetX: 1 } };
+	expect(beamEntry(from, to, 2, square)).toBe(0.5);
+	expect(beamEntry(to, from, 2, square)).toBe(0.3);
+	expect(beamEntry(from, to, 2, { ...box, position: from }, true)).toBe(0);
+	const centered = { ...square, position: { x: 5, y: 6 } };
+	expect(beamEntry(from, { x: 10, y: 10 }, 20, centered)).toBeCloseTo(0.5);
+	// At x=6, the first allowed y is 5, although the box starts at y=4.
+	const diagonal = { position: { x: 7, y: 5 }, shape: { width: 2, height: 2 } };
+	expect(beamEntry(from, { x: 10, y: 10 }, Math.SQRT2, diagonal)).toBeCloseTo(0.55);
+	expect(beamEntry(from, to, 2, { ...disk, position: { x: 6, y: 1.6 } })).toBeCloseTo(0.52);
+	expect(beamEntry(from, to, 2, { ...disk, position: { x: 11.5, y: 0 } })).toBeUndefined();
+	for (const strict of [true, false]) {
+		for (const bound of [disk.shape, { width: 2, height: 2 }]) {
+			const edge = { position: { x: 5, y: 2 }, shape: bound };
+			const fraction = beamEntry(from, to, 2, edge, strict);
+			expect(fraction).toBe(strict ? undefined : 'radius' in bound ? 0.5 : 0.4);
+			expect(overlapsBeam(from, to, 2, edge, strict)).toBe(fraction !== undefined);
+		}
+		expect(beamEntry(from, to, 0, disk, strict)).toBe(0.4);
+		expect(beamEntry(from, from, 2, { ...disk, position: from }, strict)).toBe(strict ? undefined : 0);
+	}
+	expect(() => beamEntry(from, to, -1, disk)).toThrow(RangeError);
+	expect(() => beamEntry(from, to, 2, { ...disk, shape: { radius: NaN } })).toThrow(RangeError);
 });

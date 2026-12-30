@@ -570,6 +570,6 @@ export function createCollisionPlugin<L extends string, const G extends GroupOpt
 }
 
 export {
-	castShape, overlapsShape, overlapsBeam, createColliderQuery,
+	castShape, overlapsShape, overlapsBeam, beamEntry, createColliderQuery,
 	type Shape2D, type PositionedShape, type ShapeCast, type ShapeHit, type ColliderQuery, type ColliderHit,
 } from '../../utils/collision-queries';
