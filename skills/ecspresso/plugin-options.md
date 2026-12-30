@@ -62,6 +62,20 @@ Signed values must be finite in [-1, 1]. Read the strongest contribution
 with `value(action)` or inspect a particular source with `value(action, source)`.
 The game chooses between digital, virtual and raw gamepad movement.
 
+When available, opt into `gamepad.waitForNeutral` with `buttons: true`
+and/or `sticks: true`. After reset, focus loss or reconnection, held
+buttons and deflected stick pairs unblock independently. Inspect
+`rawAxis()` for physical deflection. Denied default browser polling behaves
+like disconnection and retries. The game still assigns controllers.
+Use `controls.mouseMovement` once per poll or `fixedStep().mouseMovement`
+once per eligible step for relative aim. Lock changes clear pending motion.
+
+Use `rebindAction` on a draft for one context, device list and slot.
+Choose reject, swap or share explicitly. Use `restoreActionBindings` per
+device against its defaults and allowed controls before `setActionMap`.
+Check the [input guide](https://github.com/DeeGeeGames/ecspresso/blob/master/docs/input.md)
+for recovery and reserved controls.
+
 ## 2D queries and projectiles
 
 Since 0.27, the spatial index rebuilds at 950 in fixed update (local poses)
@@ -72,6 +86,11 @@ plugin samples one batch of colliders. Resample after edits. Pass
 The first hit has the smallest entry fraction, with entity ID breaking
 ties. For ordinary data use `castShape`, `overlapsShape` or `overlapsBeam`.
 
+On versions exposing `strict` on casts, enable it to require interior
+overlap for a positive interval. Tangents and endpoint-only touches miss.
+`beamEntry` gives the first fraction inside a finite flat-ended beam.
+Choose obstacle priority in the application.
+
 For fast shots pass `{ swept: true, range, lifetime }` as the fourth
 argument of `createProjectile`. Range is in world units and lifetime in
 seconds. Use unparented projectiles and current world transforms for
@@ -80,6 +99,28 @@ obstruction rules use the plugin's `onContact` and handle repeated overlaps
 in the application. With `publishDamage: false`, route a child hit to the
 appropriate owner yourself. Existing three-argument shots use endpoint
 collision events and can publish multiple hits before command playback.
+
+## Standalone queries
+
+Confirm exports in the installed package before using these operations.
+
+- The collision3D entry point provides `castShape3D` for bounded rays or
+  segments against spheres, boxes, upright capped cylinders and ellipsoids.
+  Use `firstHit3D` or `allHits3D` on typed IDs with filters, an explicit
+  tie comparator or an exact callback returning a full-segment fraction.
+  `sweepShape3D` supports sphere and box pairs only. Its center and contact
+  point differ. [3D guide](https://github.com/DeeGeeGames/ecspresso/blob/master/docs/collision-queries3D.md)
+- Use `createSpatialIndex` or `createSpatialIndex3D` from the spatial
+  entry points for application IDs. Rebuild static cover once and moving
+  units after movement. Standalone queries replace the output in input
+  order. ECS resource queries append. The corrected 3D snapshot defaults
+  are 950 fixed (local) and 400 post-update (propagated). Rebuild after
+  subsequent writes before relying on public queries.
+  [Spatial guide](https://github.com/DeeGeeGames/ecspresso/blob/master/docs/spatial-index.md)
+- For A* retry decisions, use `findPathDetailed` or the pathfinding plugin's
+  event `search` statistics. A live frontier at the limit is
+  `budgetExhausted`. An exhausted frontier is `unreachable`. A deferred
+  request keeps its component and emits nothing yet.
 
 ## Frame diagnostics
 

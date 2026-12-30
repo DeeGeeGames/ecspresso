@@ -83,6 +83,7 @@ world.update(1/60);
 ## Documentation
 
 - [Getting Started](./docs/getting-started.md)
+- [Choosing how much ECSpresso to use](./docs/architecture.md) — from standalone utilities to interacting plugins
 - [Core Concepts](./docs/core-concepts.md) — entities, components, systems, resources
 - [Systems](./docs/systems.md) — phases, priority, groups, lifecycle
 - [Queries](./docs/queries.md) — type utilities, reactive queries

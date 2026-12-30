@@ -133,6 +133,28 @@ Reproduce with two half steps followed by a multi-step frame. Check the
 counter delta and the gameplay state independently. Repeat across
 [pause and resume](recipes.md#pause-consistency) and check effect expiry.
 
+## Incremental adoption
+
+- Keep plain TypeScript when the existing loop already covers timing and
+  cleanup. Use standalone `findPath` from `ecspresso/plugins/ai/pathfinding`
+  to replace route search without transferring movement to a plugin.
+- Use [one domain step](#one-domain-step) when the world can own fixed
+  timing and catch-up. A later driver may react to an earlier move. Splitting
+  all decisions from movement is a behavior change.
+- Give independent lifetimes to optional traffic or views. A crossing
+  vessel can despawn without replacing battle state. Let input, physics,
+  collision and health plugins cooperate when their shared schedule removes
+  real coordination work. Avoid proxy state or migrations based on count.
+- Keep one authority and one frame loop. Retain a custom draw when the
+  game owns presentation. Replay the same commands and seed, compare IDs,
+  state and effects on every step through zero-step and catch-up frames,
+  remove a view and check the next step. See
+  [Relay yard](https://github.com/DeeGeeGames/ecspresso/tree/master/examples/relay-yard)
+  and the [architecture guide](https://github.com/DeeGeeGames/ecspresso/blob/master/docs/architecture.md).
+  Check installed exports before using newer helpers and
+  [suggest reusable improvements](SKILL.md#suggest-upstream-improvements)
+  when a game still duplicates significant infrastructure.
+
 ## One domain step
 
 Keep an ordered array in a resource when one operation owns the collection

@@ -2,6 +2,39 @@
 
 All notable changes to ECSpresso are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### Added
+
+- Cast bounded rays and segments in 3D against spheres, boxes, upright
+  cylinders and ellipsoids. Query the nearest or ordered hits with typed
+  IDs, filters and custom surface callbacks. Sweep spheres and boxes
+  against either shape and get both center and contact positions.
+- Build standalone 2D and 3D spatial indexes for plain records with
+  caller-controlled rebuilds and reusable output buffers.
+- Require strict interior overlap on 2D casts with `strict: true`. Use
+  `beamEntry` to order box and circle hits along a flat-ended beam.
+- Inspect A* results with `findPathDetailed` or the plugin's event
+  diagnostics. Distinguish invalid cells, exhausted budgets and unreachable
+  goals without a second search.
+- Opt into per-button and per-stick neutral checks on gamepad handoff.
+  Read accumulated relative mouse movement per poll or eligible fixed
+  step. Edit or restore action maps with `rebindAction` and
+  `restoreActionBindings`.
+- The architecture guide and Relay yard example show standalone queries,
+  ordered simulation, optional ECS views and a custom Three.js draw.
+
+### Fixed
+
+- Default 3D spatial rebuilds now sample local transforms after integration
+  (priority 950) and propagated world transforms in post-update (400).
+  Stale indexes fall back to a direct scan. Indexed contacts follow solver
+  order, including subsequent pairs after a body changes cells. Resolution
+  preserves collider offsets.
+- Denied browser gamepad access now behaves like disconnection. Keyboard,
+  pointer, virtual controls and the rest of the frame continue running.
+  Replacing a pad with a different axis count clears stale stick readings.
+
 ## 0.29.1
 
 ### Added

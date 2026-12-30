@@ -41,6 +41,11 @@
 	"readme": "none",
 	"projectDocuments": [
 		"docs/getting-started.md",
+		"docs/architecture.md",
+		"docs/gameplay-clock-design.md",
+		"docs/collision-queries3D.md",
+		"docs/pathfinding.md",
+		"docs/spatial-index.md",
 		"docs/core-concepts.md",
 		"docs/systems.md",
 		"docs/queries.md",
