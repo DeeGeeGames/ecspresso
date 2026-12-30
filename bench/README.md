@@ -59,9 +59,8 @@ diagnostics and the index rebuild when enabled. They exclude rendering.
 - Before each paired update, the brute-force world receives the indexed world's
   current positions, transforms and velocities. Copying is outside the timers.
   The two methods alternate which runs first.
-- Contact counts can differ because each contact immediately corrects positions
-  and velocities, and the two methods can visit pairs in different orders.
-  Synchronizing inputs prevents those differences from accumulating.
+- The indexed solver visits candidate pairs in direct-scan order. The runner
+  checks contact counts after every measured update.
 - Times are means over the measured updates. Repeat runs on an idle machine.
   Use `--spatial` (default) or `--no-spatial` instead of `--compare` to profile
   a single free-running world, including its process heap change.
@@ -71,3 +70,20 @@ checks the contact count in both modes and excludes grid construction and
 collision response. Use the paired benchmarks to include those costs.
 See the [browser benchmarks](../examples/stress-test/README.md) for rendering
 and engine comparisons.
+
+## Standalone spatial indexes
+
+Run `bun bench/spatial-index.bench.ts` to compare direct scans, standalone
+indexes and ECS spatial plugins. Each method checks identical ordered radius
+hits before timing. The seed is 42. Both indexed methods use 64-unit cells
+for 128 static cover records and 32-unit cells for 512 moving units. Build
+cover once, rebuild units every tick and run one search per collection
+(quiet) or 64 (busy). Compare methods within each dimension.
+
+Input generation and setup are outside timing. The plugin uses separate
+worlds with post-update indexing of supplied world coordinates. Timings
+include copying positions, updating the moving world, converting results to
+domain IDs and restoring input order. Each output is the median of seven run
+means, with 40 warmup and 200 measured ticks per run and rotating method
+order. These are synthetic Bun workloads. Measure representative gameplay
+before deciding to maintain an index.

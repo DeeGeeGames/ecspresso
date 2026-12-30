@@ -65,8 +65,7 @@ type PhysicsWorld = {
 	contacts: number;
 };
 
-// Contacts change positions as they are resolved. Different pair traversal orders
-// can otherwise turn two identical seeds into different scenes within a few steps.
+// Start both runs from the same state so each update faces an identical workload.
 function syncBodies(source: PhysicsWorld, target: PhysicsWorld) {
 	for (let i = 0; i < source.bodies.length; i++) {
 		const from = source.bodies[i];
@@ -115,7 +114,6 @@ export async function runPhysics(
 	try {
 		if (mode === 'compare') {
 			console.log('  Paired inputs from indexed simulation, alternating timing order');
-			console.log('  Contact counts can differ as pairs resolve in different orders within a step.');
 			samples.push(createSample('Brute force', await build(false, mulberry32(SEED))));
 		}
 		const second = samples[1];
@@ -131,6 +129,9 @@ export async function runPhysics(
 			if (second && i % 2 === 1) second.measure(dt);
 			first.measure(dt);
 			if (second && i % 2 === 0) second.measure(dt);
+			if (second && first.world.contacts !== second.world.contacts) {
+				throw new Error(`Indexed and brute-force contact counts diverged on frame ${i + 1}`);
+			}
 		}
 		const heapDelta = (process.memoryUsage().heapUsed - heapBefore) / (1024 * 1024);
 		for (const sample of samples) sample.report(frames);

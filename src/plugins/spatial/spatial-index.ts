@@ -5,7 +5,8 @@
  * and proximity queries. Replaces O(n²) brute-force with O(n·d) where
  * d = local density.
  *
- * Standalone usage: queryRect / queryRadius for proximity queries.
+ * Use createSpatialIndex for application-owned data.
+ * Resource usage: queryRect / queryRadius for proximity queries.
  * Automatic acceleration: collision and physics2D plugins detect the
  * spatialIndex resource at runtime and use it for broadphase when present.
  */
@@ -25,6 +26,10 @@ import {
 	gridQueryRadius,
 	getLiveEntry,
 } from '../../utils/spatial-hash';
+
+export {
+	createSpatialIndex, type SpatialItem, type StandaloneSpatialIndex,
+} from '../../utils/standalone-spatial-index';
 
 // ==================== Resource API ====================
 
