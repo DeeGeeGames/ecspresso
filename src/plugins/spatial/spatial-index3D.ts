@@ -5,9 +5,10 @@
  * and proximity queries in 3D. Rebuilds the grid each frame from entity
  * transforms. Replaces O(n²) brute-force with O(n·d) where d = local density.
  *
- * Standalone usage: queryBox / queryRadius for proximity queries.
+ * Use createSpatialIndex3D for application-owned data.
+ * Resource usage: queryBox / queryRadius for proximity queries.
  * Automatic acceleration: collision3D and physics3D plugins detect the
- * spatialIndex3D resource at runtime and use it for broadphase when present.
+ * spatialIndex3D resource and use it when its bounds match their colliders.
  */
 
 import { systemGroupFor, type GroupOption, type GroupOptions } from '../../utils/plugin-group';
@@ -24,6 +25,10 @@ import {
 	gridQueryRadius3D,
 	getLiveEntry3D,
 } from '../../utils/spatial-hash3D';
+
+export {
+	createSpatialIndex3D, type SpatialItem3D, type StandaloneSpatialIndex3D,
+} from '../../utils/standalone-spatial-index';
 
 // ==================== Collider Component Types ====================
 
@@ -114,26 +119,14 @@ export interface SpatialIndex3DPluginOptions<G extends GroupOption = GroupOption
 	cellSize?: number;
 	/** System group name (default: 'spatialIndex3D') */
 	systemGroup?: G | undefined;
-	/** Priority for rebuild systems (default: 2000, before collision) */
+	/** Override both rebuild priorities (defaults: 950 fixed, 400 post) */
 	priority?: number;
 	/**
 	 * Phases to register rebuild systems in (default: ['fixedUpdate', 'postUpdate']).
 	 *
-	 * When both phases are registered, the `postUpdate` rebuild is
-	 * automatically skipped on cycles where:
-	 *   1. The `fixedUpdate` rebuild already ran this cycle, AND
-	 *   2. No entity hierarchy exists.
-	 *
-	 * In flat-hierarchy scenes `transform3d-propagation` copies
-	 * `localTransform3D → worldTransform3D` unchanged, so the postUpdate
-	 * grid would duplicate the fixedUpdate one. The skip is automatic
-	 * and re-engages once any parent relationship is set, or whenever
-	 * `fixedUpdate` doesn't run that cycle (sub-fixed-DT frames).
-	 *
-	 * Edge case: if you write to `worldTransform3D` directly between
-	 * phases without using `transform3d-propagation` or entity hierarchy,
-	 * the auto-skip will leave your writes unindexed. Set
-	 * `phases: ['postUpdate']` explicitly to bypass the auto-skip.
+	 * Fixed snapshots sample local transforms after default physics integration.
+	 * Post snapshots sample world transforms after default propagation,
+	 * including in flat scenes and frames with no fixed step.
 	 */
 	phases?: ReadonlyArray<SpatialIndex3DPhase>;
 	/** Per-phase constraints; keys for unregistered phases are rejected. */
@@ -147,8 +140,7 @@ export interface SpatialIndex3DPluginOptions<G extends GroupOption = GroupOption
  *
  * Provides a uniform-grid spatial hash that accelerates 3D collision detection.
  * When installed alongside the collision3D or physics3D plugins, they
- * automatically use the spatial index for broadphase instead of O(n²)
- * brute-force.
+ * use the index when its bounds match, otherwise checking pairs directly.
  *
  * Also provides proximity query methods for game logic (e.g. "find all
  * enemies within 200 units").
@@ -173,7 +165,7 @@ export function createSpatialIndex3DPlugin<const G extends GroupOption = GroupOp
 	const systemGroup = systemGroupFor<G, typeof defaultGroup>(defaultGroup, args);
 	const {
 		cellSize = 64,
-		priority = 2000,
+		priority,
 		phases = ['fixedUpdate', 'postUpdate'] as const,
 		ordering,
 	} = options ?? {};
@@ -194,24 +186,17 @@ export function createSpatialIndex3DPlugin<const G extends GroupOption = GroupOp
 
 			world.addResource('spatialIndex3D', resource);
 
-			// Flag flipped true by the fixedUpdate rebuild; checked + reset by the
-			// postUpdate rebuild to detect whether fixedUpdate ran this cycle.
-			// Lets postUpdate auto-skip when its grid would duplicate fixedUpdate's
-			// in flat-hierarchy scenes — without breaking sub-fixed-DT frames
-			// where only postUpdate runs.
-			let fixedRebuildRanThisCycle = false;
-
 			// Register a rebuild system for each requested phase
 			for (const phase of phases) {
 				const transformComponent = phase === 'fixedUpdate' ? 'localTransform3D' : 'worldTransform3D';
-				const isPostUpdate = phase === 'postUpdate';
+				const defaultPriority = phase === 'fixedUpdate' ? 950 : 400;
 
 				world
 					.addSystem(systemLabels[phase])
 					.withRef(spatialIndex3DSystems.rebuild[phase])
 					.before(...ordering?.[phase]?.before ?? [])
 					.after(...ordering?.[phase]?.after ?? [])
-					.setPriority(priority)
+					.setPriority(priority ?? defaultPriority)
 					.inPhase(phase)
 					.inGroup(systemGroup)
 					.addQuery('aabbWith', {
@@ -222,16 +207,7 @@ export function createSpatialIndex3DPlugin<const G extends GroupOption = GroupOp
 						without: ['aabb3DCollider'],
 					})
 					.runWhenEmpty()
-					.setProcess(({ queries, ecs }) => {
-						if (isPostUpdate) {
-							const ranFixed = fixedRebuildRanThisCycle;
-							fixedRebuildRanThisCycle = false;
-							// Skip only when fixedUpdate populated the grid this
-							// cycle AND no hierarchy exists (so worldTransform3D
-							// equals localTransform3D — identical grid data).
-							if (ranFixed && !ecs.entityManager.hasHierarchy) return;
-						}
-
+					.setProcess(({ queries }) => {
 						clearGrid3D(grid);
 
 						// AABB-precedence: aabbWith covers both aabb-only AND
@@ -261,8 +237,6 @@ export function createSpatialIndex3DPlugin<const G extends GroupOption = GroupOp
 								r, r, r,
 							);
 						}
-
-						if (!isPostUpdate) fixedRebuildRanThisCycle = true;
 					});
 			}
 		});

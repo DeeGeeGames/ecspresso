@@ -12,6 +12,7 @@ import type { Transform3DWorldConfig } from '../spatial/transform3D';
 import {
 	fillBaseColliderInfo3D,
 	detectCollisions3D,
+	createBroadphaseScratch3D,
 	AABB3D_SHAPE,
 	type Contact3D,
 	type BaseColliderInfo3D,
@@ -34,6 +35,12 @@ export type { CollisionLayer, LayerFactories, LayersOf, CollisionPairCallback };
 // Re-export collider shapes (defined in spatial-index3D to avoid duplication)
 export type { AABB3DCollider, SphereCollider } from '../spatial/spatial-index3D';
 import type { AABB3DCollider, SphereCollider } from '../spatial/spatial-index3D';
+
+export {
+	castShape3D, firstHit3D, allHits3D, sweepShape3D,
+	type Segment3D, type Cast3D, type Shape3D, type PositionedShape3D, type ShapeHit3D,
+	type CastTarget3D, type CastOptions3D, type CastHit3D, type SweepShape3D, type SweepHit3D,
+} from '../../utils/collision-queries3D';
 
 // ==================== Component Types ====================
 
@@ -196,11 +203,7 @@ export function createCollision3DPlugin<L extends string, const G extends GroupO
 		.install((world) => {
 			// Grow-only pool of BaseColliderInfo3D slots reused across frames.
 			const colliderPool: BaseColliderInfo3D<L>[] = [];
-			// Reusable entityId → collider lookup for the broadphase path.
-			const broadphaseMap = new Map<number, BaseColliderInfo3D<L>>();
-			// Cached spatial index reference (resolved once on first frame).
-			let cachedSI: SpatialIndex3D | undefined;
-			let siResolved = false;
+			const broadphaseScratch = createBroadphaseScratch3D();
 
 			const ensureSlot = (idx: number, entityId: number, layer: L, collidesWith: readonly L[]): BaseColliderInfo3D<L> => {
 				let slot = colliderPool[idx];
@@ -290,11 +293,8 @@ export function createCollision3DPlugin<L extends string, const G extends GroupO
 						count++;
 					}
 
-					if (!siResolved) {
-						cachedSI = ecs.tryGetResource<SpatialIndex3D>('spatialIndex3D');
-						siResolved = true;
-					}
-					detectCollisions3D(colliderPool, count, broadphaseMap, cachedSI, onCollisionDetected3D<L>, ecs.eventBus);
+					const index = ecs.tryGetResource<SpatialIndex3D>('spatialIndex3D');
+					detectCollisions3D(colliderPool, count, broadphaseScratch, index, onCollisionDetected3D<L>, ecs.eventBus);
 				});
 		});
 }

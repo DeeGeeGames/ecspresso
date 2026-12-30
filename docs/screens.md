@@ -278,6 +278,10 @@ or simulation state should freeze. Also handle non-gameplay destinations such
 as menus or game-over screens when long-lived entities carry timers or
 animations that must not continue there.
 
+For the proposed timing contract across nested overlays and slow motion, see
+[Independent gameplay time](gameplay-clock-design.md). The current world still
+uses a single fixed-step accumulator.
+
 ## Screen Resource
 
 Access screen state through the `$screen` resource:

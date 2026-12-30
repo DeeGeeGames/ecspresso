@@ -17,7 +17,7 @@ import type { Vector3D } from 'ecspresso';
 import type { Transform3DWorldConfig } from '../spatial/transform3D';
 import type { Collision3DComponentTypes, LayerFactories } from './collision3D';
 import type { RigidBody, BodyType, RigidBodyOptions } from './physics2D';
-import { fillBaseColliderInfo3D, detectCollisions3D, AABB3D_SHAPE, type Contact3D, type BaseColliderInfo3D } from '../../utils/narrowphase3D';
+import { fillBaseColliderInfo3D, detectCollisions3D, createBroadphaseScratch3D, AABB3D_SHAPE, type Contact3D, type BaseColliderInfo3D } from '../../utils/narrowphase3D';
 import type { SpatialIndex3D } from '../../utils/spatial-hash3D';
 
 // Re-export so consumers can type rigid bodies without importing physics2D
@@ -261,10 +261,10 @@ function resolvePhysicsContact3D(
 			ltA.x -= corrA * contact.normalX;
 			ltA.y -= corrA * contact.normalY;
 			ltA.z -= corrA * contact.normalZ;
-			// Sync cached position so subsequent pairs in this frame use corrected values
-			a.x = ltA.x;
-			a.y = ltA.y;
-			a.z = ltA.z;
+			// Apply the same correction to the collider center to preserve its offset.
+			a.x -= corrA * contact.normalX;
+			a.y -= corrA * contact.normalY;
+			a.z -= corrA * contact.normalZ;
 			ecs.markChanged(a.entityId, 'localTransform3D');
 		}
 
@@ -275,9 +275,9 @@ function resolvePhysicsContact3D(
 			ltB.x += corrB * contact.normalX;
 			ltB.y += corrB * contact.normalY;
 			ltB.z += corrB * contact.normalZ;
-			b.x = ltB.x;
-			b.y = ltB.y;
-			b.z = ltB.z;
+			b.x += corrB * contact.normalX;
+			b.y += corrB * contact.normalY;
+			b.z += corrB * contact.normalZ;
 			ecs.markChanged(b.entityId, 'localTransform3D');
 		}
 
@@ -501,11 +501,7 @@ export function createPhysics3DPlugin<
 			// Grow-only pool of Physics3DColliderInfo slots reused across frames.
 			// Steady-state: zero allocations per frame once the pool is warm.
 			const colliderPool: Physics3DColliderInfo<L>[] = [];
-			// Reusable entityId → collider lookup for the broadphase path.
-			const broadphaseMap = new Map<number, Physics3DColliderInfo<L>>();
-			// Cached spatial index reference (resolved once on first frame).
-			let cachedSI: SpatialIndex3D | undefined;
-			let siResolved = false;
+			const broadphaseScratch = createBroadphaseScratch3D();
 
 			const ensureSlot = (idx: number, entityId: number, layer: L, collidesWith: readonly L[], rigidBody: RigidBody, velocity: Vector3D): Physics3DColliderInfo<L> => {
 				let slot = colliderPool[idx];
@@ -599,11 +595,8 @@ export function createPhysics3DPlugin<
 						count++;
 					}
 
-					if (!siResolved) {
-						cachedSI = ecs.tryGetResource<SpatialIndex3D>('spatialIndex3D');
-						siResolved = true;
-					}
-					detectCollisions3D(colliderPool, count, broadphaseMap, cachedSI, resolvePhysicsContact3D, ecs);
+					const index = ecs.tryGetResource<SpatialIndex3D>('spatialIndex3D');
+					detectCollisions3D(colliderPool, count, broadphaseScratch, index, resolvePhysicsContact3D, ecs);
 				});
 		});
 }

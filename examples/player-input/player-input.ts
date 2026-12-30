@@ -16,11 +16,15 @@ const thumb = element('#stick span');
 const boost = element('#boost');
 const output = element('output');
 const report = element('ol');
-for (const message of await runPadHandoff()) {
-	const item = document.createElement('li');
-	item.textContent = message;
-	report.appendChild(item);
+async function reportPadHandoff() {
+	for (const message of await runPadHandoff()) {
+		const item = document.createElement('li');
+		item.textContent = message;
+		report.appendChild(item);
+	}
 }
+// An embedded demo can render before it receives keyboard focus.
+void reportPadHandoff();
 
 const ecs = ECSpresso.create()
 	.withPlugin(createRenderer2DPlugin({ background: examplePalette.background }))

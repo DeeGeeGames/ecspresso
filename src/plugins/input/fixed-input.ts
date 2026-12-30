@@ -1,4 +1,5 @@
 import type { ActionState, PointerTransition } from './input';
+import type { Vector2D } from 'ecspresso';
 
 export type InputTransition<A extends string = string> =
 	| PointerTransition
@@ -11,6 +12,12 @@ export interface FixedInput<A extends string = string> extends ActionState<A> {
 	readonly dropped: number;
 }
 
+/** The fixed view returned by the input plugin. */
+export interface SampledFixedInput<A extends string = string> extends FixedInput<A> {
+	/** Relative mouse movement since this map's previous eligible step. */
+	readonly mouseMovement: Readonly<Vector2D>;
+}
+
 const CAPACITY = 256;
 
 /** Each action map has an independent journal and read cursor. */
@@ -21,12 +28,16 @@ export function createStepBuffer<A extends string>() {
 	const active = new Set<A>();
 	const activated = new Set<A>();
 	const deactivated = new Set<A>();
+	const mouseMovement = { x: 0, y: 0 };
+	let pendingX = 0;
+	let pendingY = 0;
 	let step = -1;
 	let overflow = 0;
 	let dropped = 0;
 
-	const view: FixedInput<A> = {
+	const view: SampledFixedInput<A> = {
 		transitions,
+		mouseMovement,
 		get step() { return step; },
 		get dropped() { return dropped; },
 		isActive: action => active.has(action),
@@ -60,9 +71,21 @@ export function createStepBuffer<A extends string>() {
 		record({ type: held ? 'activated' : 'deactivated', action });
 	}
 
+	function addMovement({ x, y }: Readonly<Vector2D>) {
+		pendingX += x;
+		pendingY += y;
+	}
+
+	function clearMovement() {
+		pendingX = pendingY = mouseMovement.x = mouseMovement.y = 0;
+	}
+
 	function read(index: number) {
 		if (step === index) return view;
 		step = index;
+		mouseMovement.x = pendingX;
+		mouseMovement.y = pendingY;
+		pendingX = pendingY = 0;
 		dropped = overflow;
 		overflow = 0;
 		active.clear();
@@ -81,6 +104,7 @@ export function createStepBuffer<A extends string>() {
 
 	function reset() {
 		step = -1;
+		clearMovement();
 		dropped = overflow = 0;
 		pending.length = transitions.length = 0;
 		observed.clear();
@@ -89,5 +113,5 @@ export function createStepBuffer<A extends string>() {
 		deactivated.clear();
 	}
 
-	return { read, observe, record, reset };
+	return { read, observe, record, addMovement, clearMovement, reset };
 }

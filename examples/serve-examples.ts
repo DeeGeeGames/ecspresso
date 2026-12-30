@@ -24,6 +24,7 @@ import particles from './particles/particles.html';
 import viewportScaling from './viewport-scaling/viewport-scaling.html';
 import platformer from './platformer/platformer.html';
 import renderer3D from './renderer-3d/renderer-3d.html';
+import relayYard from './relay-yard/relay-yard.html';
 import platformer3d from './platformer3d/platformer3d.html';
 import rtsMovement from './rts-movement/rts-movement.html';
 import turretDefense from './turret-defense/turret-defense.html';
@@ -72,6 +73,7 @@ const server = serve({
 		'/viewport-scaling/': viewportScaling,
 		'/platformer/': platformer,
 		'/renderer-3d/': renderer3D,
+		'/relay-yard/': relayYard,
 		'/platformer3d/': platformer3d,
 		'/rts-movement/': rtsMovement,
 		'/turret-defense/': turretDefense,

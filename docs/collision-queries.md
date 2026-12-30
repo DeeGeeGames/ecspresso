@@ -1,5 +1,7 @@
 # 2D collision queries
 
+See [3D collision queries](collision-queries3D.md) for bounded rays, ordered hits and volume sweeps.
+
 ## Spatial index timing
 
 `spatialIndex` is a snapshot. `queryRect` returns cell candidates and
@@ -54,6 +56,50 @@ touching or overlapping starts at fraction zero, including on a zero-length
 cast. The point is shared by the shapes at entry and may be inside a shape
 on initial overlap. A beam is a static rectangle with flat ends, centered
 on the given segment. The optional final boolean selects strict overlap.
+
+### Strict casts
+
+Pass `strict: true` to either `castShape({ from, to, shape, strict: true }, box)`
+or the equivalent world query. The moving center must spend a positive
+interval inside the target expanded by the moving shape. A ray expands
+nothing. Circles round the corners of a box. Touching and leaving, sliding
+along a face, grazing one corner and first touching at the endpoint all
+miss. Starting inside or touching and moving inward returns zero. Otherwise
+the returned fraction and point are the exact entry boundary, with no
+forward offset. Stationary casts reduce to static overlap. A zero-radius
+circle acts as a point. A zero-size box axis contributes no extent. When
+the combined region has no interior, strict casts miss. Existing projectile
+sweeps keep their inclusive contact policy.
+
+### Beam entry
+
+`beamEntry(start, end, width, target, strict?)` returns the first fraction
+covered by a box or circle within the full beam width, or `undefined`.
+It clips to the sides and flat faces, so the nearest corner may be outside
+the beam. Offsets and strictness match `overlapsBeam`. A target extending
+through the starting face enters at zero. A zero-width beam tests its
+center line. At zero length the inclusive beam is a vertical cross-section
+of the requested width at the start and can only return zero. Strict mode
+rejects zero length. Invalid dimensions and nonfinite segment coordinates
+throw `RangeError`.
+
+```typescript
+import { beamEntry } from 'ecspresso/plugins/physics/collision';
+
+const objects = [
+  { kind: 'target', position: { x: 6, y: 0 }, shape: { width: 2, height: 2 } },
+  { kind: 'wall', position: { x: 6, y: 0 }, shape: { radius: 1 } },
+];
+const hits = objects.flatMap(object => {
+  const fraction = beamEntry({ x: 0, y: 0 }, { x: 10, y: 0 }, 2, object);
+  return fraction === undefined ? [] : [{ object, fraction }];
+});
+// Application rule for equal entries: cover wins. Both hits are at 0.5.
+hits.sort((a, b) => a.fraction - b.fraction ||
+  Number(b.object.kind === 'wall') - Number(a.object.kind === 'wall'));
+```
+
+### World queries
 
 For the ECS, propagate transforms before sampling. For example, in a post-update
 system use `.after(transformSystems.propagate)` and order after the post-update

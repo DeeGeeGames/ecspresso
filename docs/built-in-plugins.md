@@ -11,8 +11,11 @@
 | **Transform** | `ecspresso/plugins/spatial/transform` | `postUpdate` | Hierarchical transform propagation (local/world transforms) |
 | **Bounds** | `ecspresso/plugins/spatial/bounds` | `postUpdate` | Screen bounds enforcement (destroy, clamp, wrap) |
 | **Collision** | `ecspresso/plugins/physics/collision` | `postUpdate` | Events and [2D collision queries](collision-queries.md) |
+| **Collision 3D** | `ecspresso/plugins/physics/collision3D` | `postUpdate` | [Casts, sweeps and ordered hits](collision-queries3D.md) |
+| **Pathfinding** | `ecspresso/plugins/ai/pathfinding` | `update` | [Standalone A* and scheduled requests](pathfinding.md) |
 | **Projectile** | `ecspresso/plugins/combat/projectile` | `update` | [Linear and homing shots with optional swept hits](collision-queries.md#projectiles) |
-| **Spatial Index** | `ecspresso/plugins/spatial/spatial-index` | `fixedUpdate + postUpdate` | Spatial hashing for efficient proximity queries |
+| **Spatial Index** | `ecspresso/plugins/spatial/spatial-index` | `fixedUpdate + postUpdate` | [Standalone and ECS proximity queries](spatial-index.md) |
+| **Spatial Index 3D** | `ecspresso/plugins/spatial/spatial-index3D` | `fixedUpdate + postUpdate` | [Standalone and ECS box and radius queries](spatial-index.md) |
 | **Camera** | `ecspresso/plugins/spatial/camera` | `postUpdate` | Camera follow, shake, and bounds |
 | **Particles** | `ecspresso/plugins/rendering/particles` | `update + render` | Pooled particle system with PixiJS ParticleContainer rendering |
 | **Sprite Animation** | `ecspresso/plugins/rendering/sprite-animation` | `update` | Frame-based sprite animation with spritesheet helpers (`spritesheetLoader`, `clipFromSheet`, `animationSetFromSheet`, `clipFromGrid`) for PixiJS atlases |
@@ -622,11 +625,12 @@ The collision system can be placed in an additional group via `collisionSystemGr
 
 ## Spatial Index Plugin
 
-The spatial index provides a uniform grid for proximity queries and
-broadphase acceleration. Collision and physics2D use the grid when its
-entries match their collider poses and bounds. They fall back to scanning
-pairs when custom ordering, movement or different coordinate spaces make
-the snapshot incompatible. See [spatial index timing](collision-queries.md#spatial-index-timing).
+Use `createSpatialIndex` or `createSpatialIndex3D` for plain records.
+The plugin factories maintain a uniform grid for ECS proximity queries
+and broadphase acceleration. Collision and physics use the grid when its
+entries match their collider poses and bounds. They scan pairs directly
+when custom ordering, movement or different coordinate spaces make the
+snapshot incompatible. See [standalone examples and ECS timing](spatial-index.md).
 
 ```typescript
 import { createSpatialIndexPlugin } from 'ecspresso/plugins/spatial/spatial-index';

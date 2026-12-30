@@ -1,5 +1,8 @@
 # Getting Started
 
+Before building a world, [choose which responsibilities to give ECSpresso](architecture.md).
+You can use standalone operations in your existing simulation.
+
 ## Installation
 
 ECSpresso ships with zero runtime dependencies. Peer dependencies are optional — install only what your entry points need:

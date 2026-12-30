@@ -5,6 +5,7 @@ import { createSteeringPlugin, createMoveSpeed } from '../physics/steering';
 import {
 	createNavGrid,
 	findPath,
+	findPathDetailed,
 	createPathRequest,
 	createPathfindingPlugin,
 	type NavGrid,
@@ -312,12 +313,12 @@ describe('Pathfinding — unimplemented topologies', () => {
 
 // ==================== Phase B: Plugin integration ====================
 
-function buildEcs(grid: NavGrid, options?: { maxRequestsPerFrame?: number }) {
+function buildEcs(grid: NavGrid, options?: { maxRequestsPerFrame?: number; maxNodesExpanded?: number }) {
 	return ECSpresso
 		.create()
 		.withPlugin(createTransformPlugin())
 		.withPlugin(createSteeringPlugin())
-		.withPlugin(createPathfindingPlugin({ grid, maxRequestsPerFrame: options?.maxRequestsPerFrame }))
+		.withPlugin(createPathfindingPlugin({ grid, ...options }))
 		.build();
 }
 
@@ -580,5 +581,60 @@ describe('Pathfinding Plugin — repath', () => {
 		// Final waypoint should be near the new target
 		const last = secondPath!.waypoints[secondPath!.waypoints.length - 1]!;
 		expect(last.y).toBeGreaterThan(firstWaypoints[firstWaypoints.length - 1]!.y);
+	});
+});
+
+describe('A* request diagnostics', () => {
+	test('the last allowed expansion may reach a goal or exhaust the frontier', () => {
+		const grid = createNavGrid({ width: 6, height: 1 });
+		expect(findPathDetailed(grid, 0, 5, { maxNodesExpanded: 2 })).toEqual({
+			status: 'budgetExhausted', path: null, nodesExpanded: 2, maxNodesExpanded: 2,
+		});
+		expect(findPathDetailed(grid, 0, 5, { maxNodesExpanded: 6 })).toEqual({
+			status: 'found', path: [0, 1, 2, 3, 4, 5], nodesExpanded: 6, maxNodesExpanded: 6,
+		});
+		expect(findPathDetailed(grid, 0, 0, { maxNodesExpanded: 0 })).toMatchObject({
+			status: 'budgetExhausted', nodesExpanded: 0,
+		});
+		expect(findPathDetailed(grid, -1, 5).status).toBe('invalidStart');
+		expect(findPathDetailed(grid, 0, 6).status).toBe('invalidGoal');
+		grid.cells[3] = 0;
+		expect(findPathDetailed(grid, 0, 5, { maxNodesExpanded: 3 })).toEqual({
+			status: 'unreachable', path: null, nodesExpanded: 3, maxNodesExpanded: 3,
+		});
+		expect(findPathDetailed(grid, 0, 3, { goalTolerance: 1 })).toEqual({
+			status: 'found', path: [0, 1, 2], nodesExpanded: 3, maxNodesExpanded: 10_000,
+		});
+	});
+
+	test('only completed requests emit statistics and remove the request', async () => {
+		for (const limit of [0, 2, 6]) {
+			const grid = createNavGrid({ width: 6, height: 1 });
+			const world = buildEcs(grid, { maxNodesExpanded: limit, maxRequestsPerFrame: 1 });
+			try {
+				const results: (PathFoundEvent | PathBlockedEvent)[] = [];
+				world.eventBus.subscribe('pathFound', event => { results.push(event); });
+				world.eventBus.subscribe('pathBlocked', event => { results.push(event); });
+				const request = () => world.spawn({ ...createTransform(16, 16), ...createPathRequest(grid.cellToWorld(5)) });
+				const first = request();
+				const second = request();
+				world.update(1 / 60);
+				expect(results).toHaveLength(1);
+				expect(results[0]?.entityId).toBe(first.id);
+				expect(results[0]?.search).toEqual({
+					nodesExpanded: limit, maxNodesExpanded: limit, ...(limit === 6 ? {} : { status: 'budgetExhausted' }),
+				});
+				expect(world.getComponent(first.id, 'pathRequest')).toBeUndefined();
+				expect(world.getComponent(second.id, 'pathRequest')).toBeDefined();
+				grid.cells[3] = 0;
+				world.update(1 / 60);
+				expect(results[1]).toEqual({
+					entityId: second.id,
+					search: { nodesExpanded: Math.min(3, limit), maxNodesExpanded: limit, status: limit === 6 ? 'unreachable' : 'budgetExhausted' },
+				});
+			} finally {
+				await world.dispose();
+			}
+		}
 	});
 });

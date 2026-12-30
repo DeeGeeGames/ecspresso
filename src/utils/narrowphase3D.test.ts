@@ -5,6 +5,7 @@ import {
 	computeAABB3DvsSphere,
 	computeContact3D,
 	detectCollisions3D,
+	createBroadphaseScratch3D,
 	fillBaseColliderInfo3D,
 	getLayerBit3D,
 	getCollidesWithMask3D,
@@ -435,7 +436,7 @@ describe('detectCollisions3D', () => {
 
 		const contacts: Array<{ a: number; b: number }> = [];
 		detectCollisions3D(
-			colliders, colliders.length, new Map(), undefined,
+			colliders, colliders.length, createBroadphaseScratch3D(), undefined,
 			(a, b, _contact, ctx) => { ctx.push({ a: a.entityId, b: b.entityId }); },
 			contacts,
 		);
@@ -453,7 +454,7 @@ describe('detectCollisions3D', () => {
 
 		const contacts: Array<{ a: number; b: number }> = [];
 		detectCollisions3D(
-			colliders, colliders.length, new Map(), undefined,
+			colliders, colliders.length, createBroadphaseScratch3D(), undefined,
 			(a, b, _contact, ctx) => { ctx.push({ a: a.entityId, b: b.entityId }); },
 			contacts,
 		);
@@ -469,7 +470,7 @@ describe('detectCollisions3D', () => {
 
 		const contacts: Array<{ a: number; b: number }> = [];
 		detectCollisions3D(
-			colliders, colliders.length, new Map(), undefined,
+			colliders, colliders.length, createBroadphaseScratch3D(), undefined,
 			(a, b, _contact, ctx) => { ctx.push({ a: a.entityId, b: b.entityId }); },
 			contacts,
 		);
@@ -486,7 +487,7 @@ describe('detectCollisions3D', () => {
 
 		const contacts: Array<{ a: number; b: number }> = [];
 		detectCollisions3D(
-			colliders, colliders.length, new Map(), undefined,
+			colliders, colliders.length, createBroadphaseScratch3D(), undefined,
 			(a, b, _contact, ctx) => { ctx.push({ a: a.entityId, b: b.entityId }); },
 			contacts,
 		);
@@ -504,7 +505,7 @@ describe('detectCollisions3D', () => {
 
 		const context = { called: false };
 		detectCollisions3D(
-			colliders, colliders.length, new Map(), undefined,
+			colliders, colliders.length, createBroadphaseScratch3D(), undefined,
 			(_a, _b, _contact, ctx) => { ctx.called = true; },
 			context,
 		);
@@ -514,7 +515,7 @@ describe('detectCollisions3D', () => {
 
 	test('empty colliders array produces no callbacks', () => {
 		let called = false;
-		detectCollisions3D([], 0, new Map(), undefined, () => { called = true; }, null);
+		detectCollisions3D([], 0, createBroadphaseScratch3D(), undefined, () => { called = true; }, null);
 		expect(called).toBe(false);
 	});
 
@@ -522,7 +523,7 @@ describe('detectCollisions3D', () => {
 		let called = false;
 		detectCollisions3D(
 			[makeAABB3D(1, 0, 0, 0, 'a', ['b'], 10, 10, 10)],
-			1, new Map(), undefined, () => { called = true; }, null,
+			1, createBroadphaseScratch3D(), undefined, () => { called = true; }, null,
 		);
 		expect(called).toBe(false);
 	});
@@ -538,7 +539,7 @@ describe('detectCollisions3D', () => {
 
 		const contacts: Array<{ a: number; b: number }> = [];
 		detectCollisions3D(
-			pool, 2, new Map(), undefined,
+			pool, 2, createBroadphaseScratch3D(), undefined,
 			(a, b, _c, ctx) => { ctx.push({ a: a.entityId, b: b.entityId }); },
 			contacts,
 		);
@@ -548,7 +549,7 @@ describe('detectCollisions3D', () => {
 		expect(contacts[0]!.b).toBe(2);
 	});
 
-	test('broadphase uses caller-provided workingMap', () => {
+	test('broadphase ignores unrelated entries with stale indices in reused scratch', () => {
 		const grid = createGrid3D(64);
 		const index = stubSpatialIndex3D(grid);
 
@@ -559,21 +560,19 @@ describe('detectCollisions3D', () => {
 		insertEntity3D(grid, 1, 0, 0, 0, 10, 10, 10);
 		insertEntity3D(grid, 2, 15, 0, 0, 10, 10, 10);
 
-		// Pre-populate with stale garbage
-		const workingMap = new Map<number, BaseColliderInfo3D>();
-		workingMap.set(99, makeAABB3D(99, 0, 0, 0, 'a', [], 0, 0, 0));
+		// Another system indexes this overlapping collider, outside the live prefix.
+		insertEntity3D(grid, 99, 0, 0, 0, 10, 10, 10);
+		const scratch = createBroadphaseScratch3D();
+		scratch.order[99] = 1;
 
 		const contacts: Array<{ a: number; b: number }> = [];
 		detectCollisions3D(
-			colliders, colliders.length, workingMap, index,
+			colliders, colliders.length, scratch, index,
 			(a, b, _c, ctx) => { ctx.push({ a: a.entityId, b: b.entityId }); },
 			contacts,
 		);
 
-		expect(contacts.length).toBe(1);
-		expect(workingMap.has(99)).toBe(false);
-		expect(workingMap.has(1)).toBe(true);
-		expect(workingMap.has(2)).toBe(true);
+		expect(contacts).toEqual([{ a: 1, b: 2 }]);
 	});
 
 	test('broadphase detects Z-axis overlap', () => {
@@ -590,7 +589,7 @@ describe('detectCollisions3D', () => {
 
 		const contacts: Array<{ a: number; b: number }> = [];
 		detectCollisions3D(
-			colliders, colliders.length, new Map(), index,
+			colliders, colliders.length, createBroadphaseScratch3D(), index,
 			(a, b, _c, ctx) => { ctx.push({ a: a.entityId, b: b.entityId }); },
 			contacts,
 		);

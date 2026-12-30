@@ -36,6 +36,13 @@ The inspector reads local Bun text or npm lock data when available. Check
 workspace locks separately. Symbol hits locate declarations. Confirm public
 availability through the relevant entry point and the application's typecheck.
 
+## Choosing an architecture
+
+[Choose the parts that save work](recipes.md#incremental-adoption) before
+creating a world. A plain loop, standalone query, single ordered resource,
+independent entities or a mix can each be appropriate. Preserve domain
+identity, update order and custom rendering when those already work.
+
 ## Working on an existing feature
 
 Start with the requested player-observable outcome and the game state needed to

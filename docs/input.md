@@ -41,8 +41,112 @@ the same logical value on down and up in synthetic input. A custom
 Call `controls.reset()` when changing contexts. Blur, hidden documents
 and detach also reset the installation. This clears raw and sampled
 state, including edges, without generating releases. Maps survive.
-Gamepads are sampled again at the next poll. If a menu requires neutral
-sticks or buttons before entry, gate that in the application.
+By default the next poll samples gamepads again, so held buttons can
+activate immediately. Enable the neutral policy below to prevent this.
+
+## Gamepad focus and handoff
+
+The default poller treats an unavailable Gamepad API or a browser
+`SecurityError` as disconnected slots and retries at the next poll.
+A previously held button releases once and analog readings clear. Other
+input sources and systems keep running. Errors from a custom
+`gamepad.poll` propagate to the caller.
+
+```ts
+const gamepad = {
+	deadzone: 0.15,
+	waitForNeutral: { buttons: true, buttonThreshold: 0.05, sticks: true },
+};
+const plugin = createInputPlugin({ gamepad, actions, fixed: true });
+```
+
+Enable either or both options. Polling pauses for all pads while the
+target or window is blurred or the document is hidden. Slots appear
+disconnected, including when the plugin starts in a visible but unfocused
+frame. The first sample after focus returns, after
+`controls.reset()`, or on reconnection checks each enabled control
+independently. A different ID in an occupied slot also triggers the check.
+An initial connection in a focused document accepts the first press.
+
+- Each held button, including an analog trigger, waits for `pressed` to
+  be false and its value to be at most `buttonThreshold` (default 0.05,
+  range 0 to 1). Its button state and `buttonValue()` read as released
+  while blocked.
+- Each standard stick (axes 0/1 and 2/3) waits until the pair returns
+  within the radial deadzone. A centered right stick is usable even
+  while the left is blocked. `axis()` returns zero for a blocked pair,
+  and `rawAxis()` exposes its actual deflection. Unpaired axes and those
+  beyond the two standard sticks pass through from the current sample.
+  Action thresholds still apply to the adjusted values after release.
+
+Blocked controls contribute no frame or fixed actions. Releasing one
+arms that control, so its next press arrives once. Other pads, keyboard
+and virtual sources can still drive the same action. For a menu handoff,
+change the map and call `controls.reset()` before resuming gameplay.
+The reset affects every map. The application decides who owns each slot
+and when to permit reassignment.
+
+## Editing and restoring bindings
+
+Use a separate action map per context. Each helper works on one list
+(`keys`, `codes`, `pointerButtons`, `gamepadButtons` or `gamepadAxes`)
+and leaves the input map unchanged. Neither helper needs a world.
+
+```ts
+import ECSpresso from 'ecspresso';
+import {
+	createInputPlugin, rebindAction, restoreActionBindings, gamepadButtonsOn, type ActionMap,
+} from 'ecspresso/plugins/input/input';
+
+const defaults = {
+	fire: { codes: ['KeyF'], gamepadButtons: gamepadButtonsOn(0, 7) },
+	handoff: { codes: ['Tab'], gamepadButtons: gamepadButtonsOn(0, 3) },
+} satisfies ActionMap;
+const buttons = gamepadButtonsOn(0, 3, 7);
+function restorePilot(saved: unknown) {
+	const keyboard = restoreActionBindings(defaults, {
+		device: 'codes', allowed: ['KeyF', 'KeyZ', 'Tab'], saved,
+	});
+	return restoreActionBindings(keyboard, {
+		device: 'gamepadButtons', allowed: buttons, saved,
+	});
+}
+const world = ECSpresso.create().withPlugin(createInputPlugin({
+	actions: defaults, players: { p1: defaults },
+})).build();
+const input = world.getResource('inputState');
+const savedPilot: unknown = JSON.parse('{"fire":{"codes":["KeyZ"]},"handoff":{"codes":["Tab"]}}');
+const draft = rebindAction(restorePilot(savedPilot), {
+	action: 'fire', device: 'gamepadButtons', allowed: buttons,
+	value: { pad: 0, button: 3 }, onConflict: 'swap',
+});
+if (draft.status === 'applied') {
+	input.setActionMap(draft.map);
+	input.player('p1')?.setActionMap(draft.map);
+}
+```
+
+Apply the draft only on confirmation. The caller owns
+the save format, version checks and conversion of device preferences to
+current slot numbers.
+
+An edit replaces one slot (`index` defaults to 0). Missing slots, reserved
+controls outside `allowed`, and unsupported replacements return
+`unsupported`. A no-op returns `unchanged`. The result lists conflicting
+action names and indices. The default policy returns `conflict` and keeps
+the map. Use `share` for intentional duplicates or `swap` for a unique pair.
+A swap with multiple owners on either side returns `ambiguous`. Pad
+indices distinguish controllers. The same half-axis conflicts even
+with a different threshold.
+
+Restoration reads an unknown saved action map, using the supplied defaults
+to determine editable slots. Each editable list must have the original
+length and contain allowed values at those slots. Duplicate assignments
+require `allowShared: true`. Missing or invalid data in an editable slot
+keeps the supplied map for that entire device list. Unknown actions are
+ignored and reserved slots keep their defaults. This preserves a valid
+keyboard edit if the controller map is corrupt. Restore each context
+independently.
 
 ## Pointers
 
@@ -64,6 +168,41 @@ Plain event targets also work. With an element target the plugin listens
 on the window for contacts ending outside. Cancellation or capture loss
 ends only that ID. Subsequent up or lost-capture events are ignored once
 the contact has ended. Reset releases outstanding captures.
+
+### Relative mouse movement
+
+Use the inferred results of `inputControls(input)` and `controls.fixedStep()`
+or annotate them as `SampledInputControls<A>` and `SampledFixedInput<A>`.
+The structural interfaces `InputControls<A>` and `FixedInput<A>` still
+allow providers without mouse data.
+
+`controls.mouseMovement` sums finite `movementX` and `movementY` from mouse
+`pointermove` events between polls. Missing or non-finite components
+contribute zero. Touch, pen and compatibility `mousemove` events do not
+contribute. The values use browser units, independent of
+`coordinateTransform` and the absolute `pointer.delta`. Under pointer
+lock, moves of +11 and −3 can give a relative x of 8 with no change
+in position. The sample remains stable for all readers until the next
+poll, then reads zero when idle.
+
+Use the frame sample once each frame or, with `fixed: true`, read the
+buffered version in the simulation.
+
+```ts
+world.addSystem('aim').inPhase('fixedUpdate').setProcess(() => {
+	const { x, y } = controls.fixedStep().mouseMovement;
+	camera.yaw += x * sensitivity;
+	camera.pitch -= y * sensitivity;
+});
+```
+
+Each map accumulates movement across frames with no fixed reads. The
+first eligible step receives the full displacement, all readers in that
+step see the same values, and subsequent catch-up steps see zero until
+more motion arrives. A lock change clears pending and sampled movement
+without discarding action edges. Reset, blur, a hidden document and
+detach also clear motion. The application owns pointer lock, sensitivity,
+axis inversion and the camera.
 
 ## Fixed-step input
 
@@ -110,10 +249,11 @@ between steps. The newest 256 records per map survive overflow.
 A gamepad poll cannot detect a press and release entirely between samples.
 For a scripted example, run `bun examples/player-input/pad-handoff.ts`.
 Two injected pads demonstrate validated button preference loading, disconnect,
-slot reuse, a reconnect that waits for neutral gameplay input, and deliberate
-reassignment preserving the first press. The example makes these choices
-in application code. Persist a validated action preference, not a transient
-browser slot or a claim that a pad ID uniquely identifies a controller.
+slot reuse, deliberate reassignment preserving the first press, and a
+menu reset that holds back a pressed confirm button until release. The
+application also requires the left stick to settle before enabling all play.
+Persist a validated action preference separately from transient browser
+slots. A pad ID does not uniquely identify a controller.
 
 ## Virtual sources
 

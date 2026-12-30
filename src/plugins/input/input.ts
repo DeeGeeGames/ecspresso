@@ -18,8 +18,9 @@ import { defineSystemRef, type SystemOrderingOptions, definePlugin, type BasePlu
 
 import { createVirtualInput, type VirtualInput } from './virtual-input';
 export type { InputSource, VirtualInput } from './virtual-input';
-import { createStepBuffer, type FixedInput } from './fixed-input';
-export type { FixedInput, InputTransition } from './fixed-input';
+import { createStepBuffer, type FixedInput, type SampledFixedInput } from './fixed-input';
+export type { FixedInput, InputTransition, SampledFixedInput } from './fixed-input';
+export { rebindAction, restoreActionBindings, type BindingEdit, type BindingEditResult, type BindingRestore } from './action-bindings';
 
 // ==================== Public Types ====================
 
@@ -239,18 +240,25 @@ export interface InputControls<A extends string = string> {
 	reset(): void;
 }
 
+/** The controls returned by the input plugin, including sampled mouse movement. */
+export interface SampledInputControls<A extends string = string> extends InputControls<A> {
+	fixedStep(player?: string): SampledFixedInput<A>;
+	/** Sum of mouse movementX/Y since the previous poll, in browser units. */
+	readonly mouseMovement: Readonly<Vector2D>;
+}
+
 // Keep structural InputState providers (for example, UI test doubles) valid.
 const controlsKey = Symbol('inputControls');
 
 /** Get the controls supplied by createInputPlugin for this installation. */
-export function inputControls<A extends string>(input: InputState<A>): InputControls<A> {
+export function inputControls<A extends string>(input: InputState<A>): SampledInputControls<A> {
 	const controls = input[controlsKey];
 	if (!controls) throw new Error('Expected inputState from createInputPlugin');
 	return controls;
 }
 
 export interface InputState<A extends string = string> {
-	readonly [controlsKey]?: InputControls<A>;
+	readonly [controlsKey]?: SampledInputControls<A>;
 	readonly keyboard: KeyboardState;
 	readonly pointer: PointerState;
 	/** Always length 4 (standard web gamepad slot count). Disconnected slots return `connected: false`. */
@@ -313,6 +321,15 @@ export interface GamepadLike {
 export interface GamepadOptions {
 	/** Radial deadzone applied to stick pairs (axes 0,1 and 2,3). Value in [0, 1]. Default: 0.15. */
 	deadzone?: number;
+	/** Suppress held controls after focus loss, reset or reconnection, independently per slot. */
+	waitForNeutral?: {
+		/** Require each button to be released before accepting it again. */
+		buttons?: boolean;
+		/** Maximum released analog value in [0, 1]. Default: 0.05. */
+		buttonThreshold?: number;
+		/** Require each standard stick to return to its radial deadzone. */
+		sticks?: boolean;
+	};
 	/**
 	 * Custom poll function returning up to 4 gamepad slots. Defaults to `navigator.getGamepads()`.
 	 * Primarily an injection point for tests; in the browser the default is correct.
@@ -421,6 +438,9 @@ interface FrameState {
 interface PadRuntime {
 	connected: boolean;
 	id: string | null;
+	checkNeutral: boolean;
+	blockedButtons: Set<number>;
+	blockedSticks: Set<number>;
 	buttonsDown: Set<number>;
 	buttonsPrev: Set<number>;
 	buttonsPressed: Set<number>;
@@ -504,10 +524,13 @@ function createFrameState(): FrameState {
 	};
 }
 
-function createPadRuntime(): PadRuntime {
+function createPadRuntime(checkNeutral = false): PadRuntime {
 	return {
 		connected: false,
 		id: null,
+		checkNeutral,
+		blockedButtons: new Set(),
+		blockedSticks: new Set(),
 		buttonsDown: new Set(),
 		buttonsPrev: new Set(),
 		buttonsPressed: new Set(),
@@ -549,21 +572,24 @@ function updateFrameStateFromRaw(frame: FrameState, raw: RawKeyPointerState): vo
 	raw.pointerMoved = false;
 }
 
-function defaultPoll(out: Array<GamepadLike | null>): () => ReadonlyArray<GamepadLike | null> {
-	return () => {
-		if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
-			for (let i = 0; i < out.length; i++) out[i] = null;
-			return out;
+const noGamepads: readonly null[] = [];
+
+function defaultPoll(): ReadonlyArray<GamepadLike | null> {
+	try {
+		if (typeof navigator !== 'undefined' && typeof navigator.getGamepads === 'function') {
+			return navigator.getGamepads();
 		}
-		const pads = navigator.getGamepads();
-		for (let i = 0; i < out.length; i++) out[i] = pads[i] ?? null;
-		return out;
-	};
+	} catch (error) {
+		// Permissions Policy can expose the method but deny calls in an iframe.
+		// Treat this sample like a disconnect. Retry at the next poll.
+		if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
+	}
+	return noGamepads;
 }
 
 function applyStickDeadzone(x: number, y: number, deadzone: number, out: number[], baseIndex: number): void {
 	const mag = Math.sqrt(x * x + y * y);
-	if (mag < deadzone) {
+	if (mag <= deadzone) {
 		out[baseIndex] = 0;
 		out[baseIndex + 1] = 0;
 		return;
@@ -575,71 +601,104 @@ function applyStickDeadzone(x: number, y: number, deadzone: number, out: number[
 
 function applyAxisDeadzoning(rawAxes: number[], axes: number[], deadzone: number): void {
 	axes.length = rawAxes.length;
-	if (rawAxes.length >= 2) {
-		applyStickDeadzone(rawAxes[0] ?? 0, rawAxes[1] ?? 0, deadzone, axes, 0);
+	let i = 0;
+	for (; i < 4 && i + 1 < rawAxes.length; i += 2) {
+		applyStickDeadzone(rawAxes[i] ?? 0, rawAxes[i + 1] ?? 0, deadzone, axes, i);
 	}
-	if (rawAxes.length >= 4) {
-		applyStickDeadzone(rawAxes[2] ?? 0, rawAxes[3] ?? 0, deadzone, axes, 2);
-	}
-	// Axes beyond the two standard sticks pass through with no deadzone (triggers, dpad-as-axis, etc.)
-	for (let i = 4; i < rawAxes.length; i++) {
+	// Unpaired axes and axes beyond the two standard sticks pass through.
+	for (; i < rawAxes.length; i++) {
 		axes[i] = rawAxes[i] ?? 0;
 	}
 }
 
-function pollGamepadsInto(pads: PadRuntime[], pollFn: () => ReadonlyArray<GamepadLike | null>, deadzone: number): void {
-	const polled = pollFn();
+function neutralPolicy(options: GamepadOptions['waitForNeutral']) {
+	if (!options?.buttons && !options?.sticks) return;
+	const threshold = options.buttonThreshold ?? 0.05;
+	if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) {
+		throw new RangeError('Expected buttonThreshold in [0, 1]');
+	}
+	return { buttonThreshold: options.buttons ? threshold : undefined, sticks: options.sticks };
+}
+
+function sampleButtons(state: PadRuntime, buttons: GamepadLike['buttons'], threshold: number | undefined) {
+	state.buttonValues.length = buttons.length;
+	for (let b = 0; b < buttons.length; b++) {
+		const info = buttons[b];
+		state.buttonValues[b] = 0;
+		if (!info) continue;
+		if (threshold !== undefined && (state.checkNeutral || state.blockedButtons.has(b))) {
+			if (info.pressed || info.value > threshold) {
+				state.blockedButtons.add(b);
+				continue;
+			}
+			state.blockedButtons.delete(b);
+		}
+		state.buttonValues[b] = info.value;
+		if (info.pressed) state.buttonsDown.add(b);
+	}
+	for (const b of state.buttonsDown) {
+		if (!state.buttonsPrev.has(b)) state.buttonsPressed.add(b);
+	}
+	for (const b of state.buttonsPrev) {
+		if (!state.buttonsDown.has(b)) state.buttonsReleased.add(b);
+	}
+}
+
+function gateSticks(state: PadRuntime) {
+	for (let start = 0; start < 4 && start + 1 < state.axes.length; start += 2) {
+		if (!state.checkNeutral && !state.blockedSticks.has(start)) continue;
+		if (state.axes[start] === 0 && state.axes[start + 1] === 0) {
+			state.blockedSticks.delete(start);
+			continue;
+		}
+		state.blockedSticks.add(start);
+		state.axes[start] = state.axes[start + 1] = 0;
+	}
+}
+
+function pollGamepadsInto(
+	pads: PadRuntime[],
+	polled: ReadonlyArray<GamepadLike | null>,
+	deadzone: number,
+	neutral: ReturnType<typeof neutralPolicy>,
+): void {
 	for (let i = 0; i < PAD_COUNT; i++) {
-		const pad = polled[i] ?? null;
+		const pad = polled[i];
 		const state = pads[i];
 		if (!state) continue;
 
-		// Rotate button sets using the existing `prev` set as scratch, then clear what we'll refill.
-		const reusedPrev = state.buttonsPrev;
-		refillSet(reusedPrev, state.buttonsDown);
+		refillSet(state.buttonsPrev, state.buttonsDown);
 		state.buttonsDown.clear();
 		state.buttonsPressed.clear();
 		state.buttonsReleased.clear();
 
-		if (!pad || !pad.connected) {
-			if (state.connected) {
-				// Newly disconnected: synthesize justReleased for anything that was held, then clear values.
-				for (const b of reusedPrev) state.buttonsReleased.add(b);
-				state.connected = false;
-				state.id = null;
-				state.buttonValues.length = 0;
-				state.axes.length = 0;
-				state.rawAxes.length = 0;
-			}
+		// A replacement can appear in the same slot without a disconnected poll.
+		if (state.connected && (!pad?.connected || state.id !== pad.id)) {
+			state.checkNeutral = true;
+			state.blockedButtons.clear();
+			state.blockedSticks.clear();
+		}
+		if (!pad?.connected) {
+			if (!state.connected) continue;
+			for (const b of state.buttonsPrev) state.buttonsReleased.add(b);
+			state.connected = false;
+			state.id = null;
+			state.buttonValues.length = 0;
+			state.axes.length = 0;
+			state.rawAxes.length = 0;
 			continue;
 		}
 
 		state.connected = true;
 		state.id = pad.id;
-
-		state.buttonValues.length = pad.buttons.length;
-		for (let b = 0; b < pad.buttons.length; b++) {
-			const info = pad.buttons[b];
-			if (!info) {
-				state.buttonValues[b] = 0;
-				continue;
-			}
-			state.buttonValues[b] = info.value;
-			if (info.pressed) state.buttonsDown.add(b);
-		}
-
-		for (const b of state.buttonsDown) {
-			if (!reusedPrev.has(b)) state.buttonsPressed.add(b);
-		}
-		for (const b of reusedPrev) {
-			if (!state.buttonsDown.has(b)) state.buttonsReleased.add(b);
-		}
-
+		sampleButtons(state, pad.buttons, neutral?.buttonThreshold);
 		state.rawAxes.length = pad.axes.length;
 		for (let a = 0; a < pad.axes.length; a++) {
 			state.rawAxes[a] = pad.axes[a] ?? 0;
 		}
 		applyAxisDeadzoning(state.rawAxes, state.axes, deadzone);
+		if (neutral?.sticks) gateSticks(state);
+		state.checkNeutral = false;
 	}
 }
 
@@ -779,7 +838,10 @@ export function createInputPlugin<A extends string = string, const G extends Gro
 			);
 
 			const deadzone = gamepadOpts.deadzone ?? DEFAULT_DEADZONE;
-			const pollFn = gamepadOpts.poll ?? defaultPoll(new Array<GamepadLike | null>(PAD_COUNT).fill(null));
+			const pollFn = gamepadOpts.poll ?? defaultPoll;
+			const neutral = neutralPolicy(gamepadOpts.waitForNeutral);
+			const blurred = new Set<EventTarget>();
+			let hidden = false;
 
 			const raw = createRawKeyPointerState();
 			const frame = createFrameState();
@@ -788,7 +850,7 @@ export function createInputPlugin<A extends string = string, const G extends Gro
 			const captures = new Map<number, Element>();
 			const pendingPointers: PointerTransition[] = [];
 			const pointerTransitions: PointerTransition[] = [];
-			const pads: PadRuntime[] = Array.from({ length: PAD_COUNT }, createPadRuntime);
+			const pads: PadRuntime[] = Array.from({ length: PAD_COUNT }, () => createPadRuntime());
 			const unifiedSlot = createActionSlot<A>(options?.fixed);
 			const playerSlots = new Map<string, ActionSlot<A>>();
 			const playerHandles = new Map<string, PlayerInput<A>>();
@@ -797,6 +859,10 @@ export function createInputPlugin<A extends string = string, const G extends Gro
 			// Vector2Ds exposed via the resource — updated in place each frame.
 			const position: Vector2D = { x: 0, y: 0 };
 			const delta: Vector2D = { x: 0, y: 0 };
+			const mouseMovement: Vector2D = { x: 0, y: 0 };
+			let pendingMouseX = 0;
+			let pendingMouseY = 0;
+			let mouseLock: Element | null = null;
 
 			let currentUnifiedMap = unifiedActionMap;
 			let detached = false;
@@ -914,7 +980,19 @@ export function createInputPlugin<A extends string = string, const G extends Gro
 				playerHandles.set(id, createPlayerHandle(id));
 			}
 
+			function syncMouseLock() {
+				// The browser can expose a new lock before it dispatches pointerlockchange.
+				// Clear once at the boundary, keeping movement from the new context.
+				const lock = typeof document === 'undefined' ? null : document.pointerLockElement;
+				if (lock === mouseLock) return;
+				mouseLock = lock;
+				pendingMouseX = pendingMouseY = mouseMovement.x = mouseMovement.y = 0;
+				unifiedSlot.buffer?.clearMovement();
+				for (const slot of playerSlots.values()) slot.buffer?.clearMovement();
+			}
+
 			function reset() {
+				pendingMouseX = pendingMouseY = mouseMovement.x = mouseMovement.y = 0;
 				heldContacts.clear();
 				contacts.clear();
 				pendingPointers.length = 0;
@@ -926,7 +1004,7 @@ export function createInputPlugin<A extends string = string, const G extends Gro
 				Object.assign(raw, createRawKeyPointerState());
 				Object.assign(frame, createFrameState());
 				position.x = position.y = delta.x = delta.y = 0;
-				for (const pad of pads) Object.assign(pad, createPadRuntime());
+				for (const pad of pads) Object.assign(pad, createPadRuntime(true));
 				unifiedSlot.virtual?.reset();
 				unifiedSlot.buffer?.reset();
 				unifiedSlot.active.clear();
@@ -940,7 +1018,7 @@ export function createInputPlugin<A extends string = string, const G extends Gro
 			}
 
 			const inputState: InputState<A> = {
-				[controlsKey]: { reset, contacts, pointerTransitions, fixedStep, virtual },
+				[controlsKey]: { reset, contacts, pointerTransitions, mouseMovement, fixedStep, virtual },
 				keyboard,
 				pointer,
 				gamepads: gamepadStates,
@@ -1058,6 +1136,12 @@ export function createInputPlugin<A extends string = string, const G extends Gro
 			}
 
 			function onPointerMove(event: PointerEvent) {
+				// Compatibility mousemove events can duplicate these deltas.
+				if (event.pointerType === 'mouse') {
+					syncMouseLock();
+					if (Number.isFinite(event.movementX)) pendingMouseX += event.movementX;
+					if (Number.isFinite(event.movementY)) pendingMouseY += event.movementY;
+				}
 				const id = event.pointerId ?? 0;
 				const held = heldContacts.get(id);
 				// Pointer Events deliver chord changes as moves between the
@@ -1143,14 +1227,30 @@ export function createInputPlugin<A extends string = string, const G extends Gro
 				.inPhase(phase)
 				.inGroup(systemGroup)
 				.setOnInitialize(() => {
-					addListener('blur', reset);
-					if (typeof window !== 'undefined' && target !== window) addListener('blur', reset, window);
+					function listenForFocus(source: EventTarget) {
+						addListener('blur', () => {
+							blurred.add(source);
+							reset();
+						}, source);
+						addListener('focus', () => blurred.delete(source), source);
+					}
+					listenForFocus(target);
+					const focusWindow = typeof window === 'undefined' ? target : window;
+					if (focusWindow !== target) listenForFocus(focusWindow);
 					if (typeof document !== 'undefined') {
-						const onVisibilityChange = () => {
-							if (document.hidden) reset();
-						};
+						function onVisibilityChange() {
+							hidden = document.hidden;
+							if (hidden) reset();
+						}
+						if (neutral) {
+							hidden = document.hidden;
+							if (document.hasFocus?.() === false) blurred.add(focusWindow);
+							if (hidden || blurred.size) reset();
+						}
 						document.addEventListener('visibilitychange', onVisibilityChange);
 						cleanupFns.push(() => document.removeEventListener('visibilitychange', onVisibilityChange));
+						document.addEventListener('pointerlockchange', syncMouseLock);
+						cleanupFns.push(() => document.removeEventListener('pointerlockchange', syncMouseLock));
 					}
 					addListener('keydown', onKeyDown);
 					addListener('keyup', onKeyUp);
@@ -1170,7 +1270,8 @@ export function createInputPlugin<A extends string = string, const G extends Gro
 				.setProcess(() => {
 					// Pads must be polled before action computation so a single frame reflects
 					// both DOM-driven (keyboard/pointer) and polled (gamepad) sources consistently.
-					pollGamepadsInto(pads, pollFn, deadzone);
+					const suspended = neutral && (blurred.size > 0 || hidden);
+					if (!suspended) pollGamepadsInto(pads, pollFn(), deadzone, neutral);
 					updateFrameStateFromRaw(frame, raw);
 					contacts.clear();
 					for (const [id, contact] of heldContacts) contacts.set(id, contact);
@@ -1182,10 +1283,16 @@ export function createInputPlugin<A extends string = string, const G extends Gro
 					position.y = frame.pointerY;
 					delta.x = frame.pointerDeltaX;
 					delta.y = frame.pointerDeltaY;
+					syncMouseLock();
+					mouseMovement.x = pendingMouseX;
+					mouseMovement.y = pendingMouseY;
+					pendingMouseX = pendingMouseY = 0;
 
+					unifiedSlot.buffer?.addMovement(mouseMovement);
 					advanceActionSlot(unifiedSlot, currentUnifiedMap, raw, pads);
 					for (const [id, map] of playerMaps) {
 						const slot = ensurePlayerSlot(id);
+						slot.buffer?.addMovement(mouseMovement);
 						advanceActionSlot(slot, map, raw, pads);
 					}
 				});

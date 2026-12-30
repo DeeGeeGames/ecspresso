@@ -83,11 +83,15 @@ export interface PathfindingComponentTypes {
 export interface PathFoundEvent {
 	entityId: number;
 	path: Vector2D[];
+	/** Present on plugin emissions. Manual publishers may omit diagnostics. */
+	search?: PathSearchStats;
 }
 
-/** Fired when no path exists to the target. */
+/** Fired when a completed request did not produce a route. */
 export interface PathBlockedEvent {
 	entityId: number;
+	/** Present on plugin emissions. Manual publishers may omit diagnostics. */
+	search?: PathSearchStats & { status: PathFailure };
 }
 
 /** Event types provided by the pathfinding plugin. */
@@ -277,6 +281,20 @@ export interface FindPathOptions {
 	goalTolerance?: number;
 }
 
+export interface PathSearchStats {
+	/** Unique cells removed from the frontier, including the start and accepted goal. */
+	readonly nodesExpanded: number;
+	/** Effective expansion budget for this request. */
+	readonly maxNodesExpanded: number;
+}
+
+export type PathFailure = 'invalidStart' | 'invalidGoal' | 'budgetExhausted' | 'unreachable';
+
+export type PathSearchResult = PathSearchStats & (
+	| { readonly status: 'found'; readonly path: CellIndex[] }
+	| { readonly status: PathFailure; readonly path: null }
+);
+
 interface PathHeap {
 	ids: Int32Array;
 	priorities: Float32Array;
@@ -355,18 +373,34 @@ export function findPath(
 	goal: CellIndex,
 	options?: FindPathOptions,
 ): CellIndex[] | null {
-	const n = grid.cells.length;
-	if (start < 0 || start >= n) return null;
-	if (goal < 0 || goal >= n) return null;
+	return findPathDetailed(grid, start, goal, options).path;
+}
 
-	const maxNodesExpanded = options?.maxNodesExpanded ?? 10_000;
+/** Run the same A* search with a reason for failure and per-request expansion counts. */
+export function findPathDetailed(
+	grid: NavGrid,
+	start: CellIndex,
+	goal: CellIndex,
+	options?: FindPathOptions,
+): PathSearchResult {
+	const n = grid.cells.length;
+	// Preserve the original integer counter's comparison with fractional limits.
+	const limit = options?.maxNodesExpanded ?? 10_000;
+	const maxNodesExpanded = Number.isNaN(limit) ? Infinity : Math.max(0, Math.ceil(limit));
+	if (!Number.isInteger(start) || start < 0 || start >= n) {
+		return { status: 'invalidStart', path: null, nodesExpanded: 0, maxNodesExpanded };
+	}
+	if (!Number.isInteger(goal) || goal < 0 || goal >= n) {
+		return { status: 'invalidGoal', path: null, nodesExpanded: 0, maxNodesExpanded };
+	}
+	const ops = topologyOps[grid.topology];
+	const initialCost = ops.heuristic(grid, start, goal);
+	if (!maxNodesExpanded) return { status: 'budgetExhausted', path: null, nodesExpanded: 0, maxNodesExpanded };
+
 	const blockedCells = options?.blockedCells;
 	const goalTolerance = options?.goalTolerance ?? 0;
-	const ops = topologyOps[grid.topology];
 
-	// Per-call allocations: ~n bytes × 5 (gScore, cameFrom, closed, heap ids, heap priorities).
-	// For a 100×100 grid that's ~120 KB per search. Acceptable for v1 game-grid scales.
-	// Deferred optimization: closure-scoped reusable pool keyed by `n`, reset per call.
+	// Allocate search storage only when there's budget to visit the start.
 	const gScore = new Float32Array(n);
 	gScore.fill(Number.POSITIVE_INFINITY);
 	const cameFrom = new Int32Array(n);
@@ -380,18 +414,21 @@ export function findPath(
 	const neighborBuf: number[] = [];
 
 	gScore[start] = 0;
-	heapPush(heap, start, ops.heuristic(grid, start, goal));
+	heapPush(heap, start, initialCost);
 
-	let expanded = 0;
+	let nodesExpanded = 0;
 	while (heap.size > 0) {
-		if (expanded >= maxNodesExpanded) return null;
 		const current = heapPop(heap);
 		if (closed[current]) continue;
+		// Only a live frontier entry can justify retrying with more budget.
+		if (nodesExpanded >= maxNodesExpanded) {
+			return { status: 'budgetExhausted', path: null, nodesExpanded, maxNodesExpanded };
+		}
 		closed[current] = 1;
-		expanded++;
+		nodesExpanded++;
 
 		if (ops.heuristic(grid, current, goal) <= goalTolerance) {
-			return reconstructPath(cameFrom, current);
+			return { status: 'found', path: reconstructPath(cameFrom, current), nodesExpanded, maxNodesExpanded };
 		}
 
 		neighborBuf.length = 0;
@@ -411,7 +448,7 @@ export function findPath(
 			}
 		}
 	}
-	return null;
+	return { status: 'unreachable', path: null, nodesExpanded, maxNodesExpanded };
 }
 
 // ==================== Plugin Factory ====================
@@ -487,16 +524,17 @@ export function createPathfindingPlugin<const G extends GroupOption = GroupOptio
 						const { pathRequest, worldTransform } = entity.components;
 						const startIdx = navGrid.worldToCell(worldTransform.x, worldTransform.y);
 						const goalIdx = navGrid.worldToCell(pathRequest.target.x, pathRequest.target.y);
-						const result = findPath(navGrid, startIdx, goalIdx, { maxNodesExpanded });
+						const result = findPathDetailed(navGrid, startIdx, goalIdx, { maxNodesExpanded });
 						ecs.commands.removeComponent(entity.id, 'pathRequest');
 
-						if (result === null) {
-							ecs.eventBus.publish('pathBlocked', { entityId: entity.id });
+						const search = { nodesExpanded: result.nodesExpanded, maxNodesExpanded: result.maxNodesExpanded };
+						if (result.status !== 'found') {
+							ecs.eventBus.publish('pathBlocked', { entityId: entity.id, search: { ...search, status: result.status } });
 							continue;
 						}
 
-						const waypoints = result.slice(1).map(idx => navGrid.cellToWorld(idx));
-						ecs.eventBus.publish('pathFound', { entityId: entity.id, path: waypoints });
+						const waypoints = result.path.slice(1).map(idx => navGrid.cellToWorld(idx));
+						ecs.eventBus.publish('pathFound', { entityId: entity.id, path: waypoints, search });
 						if (waypoints.length === 0) continue;
 
 						const existingPath = ecs.getComponent(entity.id, 'path');

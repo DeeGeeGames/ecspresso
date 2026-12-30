@@ -7,7 +7,10 @@
  * Mirrors the 2D narrowphase (`narrowphase.ts`) with an added Z axis.
  */
 
-import type { SpatialIndex3D } from './spatial-hash3D';
+import {
+	clearGrid3D, createGrid3D, gridQueryBox3D, insertEntity3D,
+	type SpatialHashGrid3D, type SpatialIndex3D,
+} from './spatial-hash3D';
 import { createLayerBitRegistry } from './layer-bit-registry';
 
 // ==================== Contact3D ====================
@@ -336,8 +339,16 @@ export function computeContact3D(a: BaseColliderInfo3D, b: BaseColliderInfo3D, o
 
 // ==================== Collision Iteration ====================
 
-/** Module-level reusable array for broadphase candidates. */
-const _broadphaseCandidates: number[] = [];
+/** Per-installation scratch. Pool indices preserve brute-force solver order. */
+interface BroadphaseScratch3D {
+	order: number[];
+	candidates: number[];
+	displaced?: SpatialHashGrid3D;
+}
+
+export function createBroadphaseScratch3D(): BroadphaseScratch3D {
+	return { order: [], candidates: [] };
+}
 
 let _bruteForceWarned = false;
 const BRUTE_FORCE_WARN_THRESHOLD = 50;
@@ -350,26 +361,21 @@ const BRUTE_FORCE_WARN_THRESHOLD = 50;
  * The array itself may be a grow-only pool — only indices `[0, count)`
  * are iterated, so trailing pool slots are ignored.
  *
- * `workingMap` is a caller-owned `Map<number, I>` used by the broadphase
- * path as an entityId → collider lookup. It is cleared and repopulated on
- * each call; callers should allocate it once and pass the same instance
- * every frame.
- *
- * Uses a context parameter forwarded to the callback to avoid
- * per-frame closure allocation.
+ * Reuse scratch across calls within each plugin installation.
+ * Forward context to the callback to avoid per-frame closures.
  */
 export function detectCollisions3D<I extends BaseColliderInfo3D, C>(
 	colliders: I[],
 	count: number,
-	workingMap: Map<number, I>,
+	scratch: BroadphaseScratch3D,
 	spatialIndex: SpatialIndex3D | undefined,
 	onContact: (a: I, b: I, contact: Contact3D, context: C) => void,
 	context: C,
 ): void {
-	if (spatialIndex) {
-		broadphaseDetect(colliders, count, workingMap, spatialIndex, onContact, context);
+	if (spatialIndex && matchesSnapshot(colliders, count, spatialIndex)) {
+		broadphaseDetect(colliders, count, scratch, spatialIndex, onContact, context);
 	} else {
-		bruteForceDetect(colliders, count, onContact, context);
+		bruteForceDetect(colliders, count, onContact, context, !spatialIndex);
 	}
 }
 
@@ -378,8 +384,9 @@ function bruteForceDetect<I extends BaseColliderInfo3D, C>(
 	count: number,
 	onContact: (a: I, b: I, contact: Contact3D, context: C) => void,
 	context: C,
+	warn: boolean,
 ): void {
-	if (!_bruteForceWarned && count >= BRUTE_FORCE_WARN_THRESHOLD) {
+	if (warn && !_bruteForceWarned && count >= BRUTE_FORCE_WARN_THRESHOLD) {
 		_bruteForceWarned = true;
 		console.warn(
 			`[ecspresso] 3D collision detection is using O(n²) brute force with ${count} colliders. ` +
@@ -404,46 +411,112 @@ function bruteForceDetect<I extends BaseColliderInfo3D, C>(
 	}
 }
 
+// Compare actual centers and bounds, even with change tracking disabled.
+// Extra entries (e.g. non-physics colliders) are harmless and filtered below.
+function matchesSnapshot(colliders: BaseColliderInfo3D[], count: number, index: SpatialIndex3D): boolean {
+	for (let i = 0; i < count; i++) {
+		const c = colliders[i];
+		if (!c) continue;
+		const entry = index.getEntry(c.entityId);
+		if (!entry || entry.x !== c.x || entry.y !== c.y || entry.z !== c.z
+			|| entry.halfW !== (c.shape === AABB3D_SHAPE ? c.halfWidth : c.radius)
+			|| entry.halfH !== (c.shape === AABB3D_SHAPE ? c.halfHeight : c.radius)
+			|| entry.halfD !== (c.shape === AABB3D_SHAPE ? c.halfDepth : c.radius)) return false;
+	}
+	return true;
+}
+
+function enteredNewCell(c: BaseColliderInfo3D, x: number, y: number, z: number, inv: number): boolean {
+	if (c.x === x && c.y === y && c.z === z) return false;
+	const w = c.shape === AABB3D_SHAPE ? c.halfWidth : c.radius;
+	const h = c.shape === AABB3D_SHAPE ? c.halfHeight : c.radius;
+	const d = c.shape === AABB3D_SHAPE ? c.halfDepth : c.radius;
+	return Math.floor((c.x - w) * inv) < Math.floor((x - w) * inv)
+		|| Math.floor((c.x + w) * inv) > Math.floor((x + w) * inv)
+		|| Math.floor((c.y - h) * inv) < Math.floor((y - h) * inv)
+		|| Math.floor((c.y + h) * inv) > Math.floor((y + h) * inv)
+		|| Math.floor((c.z - d) * inv) < Math.floor((z - d) * inv)
+		|| Math.floor((c.z + d) * inv) > Math.floor((z + d) * inv);
+}
+
+function ascending(a: number, b: number): number {
+	return a - b;
+}
+
+function resetDisplacements(scratch: BroadphaseScratch3D, cellSize: number): SpatialHashGrid3D {
+	if (scratch.displaced?.cellSize !== cellSize) scratch.displaced = createGrid3D(cellSize);
+	clearGrid3D(scratch.displaced);
+	return scratch.displaced;
+}
+
+function sortCandidates(
+	{ candidates, order }: BroadphaseScratch3D, colliders: BaseColliderInfo3D[], count: number, last: number,
+): void {
+	let n = 0;
+	for (const id of candidates) {
+		const j = order[id];
+		// Ignore stale pool indices and colliders outside the current pass.
+		if (j !== undefined && j > last && j < count && colliders[j]?.entityId === id) candidates[n++] = j;
+	}
+	candidates.length = n;
+	if (n > 1) candidates.sort(ascending);
+}
+
 function broadphaseDetect<I extends BaseColliderInfo3D, C>(
 	colliders: I[],
 	count: number,
-	colliderMap: Map<number, I>,
+	scratch: BroadphaseScratch3D,
 	spatialIndex: SpatialIndex3D,
 	onContact: (a: I, b: I, contact: Contact3D, context: C) => void,
 	context: C,
 ): void {
-	colliderMap.clear();
+	const { order, candidates } = scratch;
+	const { cellSize, invCellSize } = spatialIndex.grid;
+	let displaced: SpatialHashGrid3D | undefined;
 	for (let i = 0; i < count; i++) {
 		const c = colliders[i];
-		if (!c) continue;
-		colliderMap.set(c.entityId, c);
+		if (c) order[c.entityId] = i;
 	}
 
 	for (let i = 0; i < count; i++) {
 		const a = colliders[i];
 		if (!a) continue;
+		const w = a.shape === AABB3D_SHAPE ? a.halfWidth : a.radius;
+		const h = a.shape === AABB3D_SHAPE ? a.halfHeight : a.radius;
+		const d = a.shape === AABB3D_SHAPE ? a.halfDepth : a.radius;
+		let last = i;
 
-		const aHalfW = a.shape === AABB3D_SHAPE ? a.halfWidth : a.radius;
-		const aHalfH = a.shape === AABB3D_SHAPE ? a.halfHeight : a.radius;
-		const aHalfD = a.shape === AABB3D_SHAPE ? a.halfDepth : a.radius;
+		// Keep the public snapshot intact. Re-query a corrected A and
+		// supplement later queries with any B pushed into a new cell.
+		while (last < count - 1) {
+			const { x, y, z } = a;
+			candidates.length = 0;
+			spatialIndex.queryBoxInto(x - w, y - h, z - d, x + w, y + h, z + d, candidates);
+			if (displaced) gridQueryBox3D(displaced, x - w, y - h, z - d, x + w, y + h, z + d, candidates);
+			sortCandidates(scratch, colliders, count, last);
 
-		_broadphaseCandidates.length = 0;
-		spatialIndex.queryBoxInto(
-			a.x - aHalfW, a.y - aHalfH, a.z - aHalfD,
-			a.x + aHalfW, a.y + aHalfH, a.z + aHalfD,
-			_broadphaseCandidates,
-			a.entityId,
-		);
-
-		for (const bId of _broadphaseCandidates) {
-			const b = colliderMap.get(bId);
-			if (!b) continue;
-
-			if (((a.collidesWithMask & b.layerBit) | (b.collidesWithMask & a.layerBit)) === 0) continue;
-
-			if (!computeContact3D(a, b, _sharedContact)) continue;
-
-			onContact(a, b, _sharedContact, context);
+			let moved = false;
+			for (const j of candidates) {
+				if (j <= last) continue;
+				last = j;
+				const b = colliders[j];
+				if (!b || ((a.collidesWithMask & b.layerBit) | (b.collidesWithMask & a.layerBit)) === 0) continue;
+				if (!computeContact3D(a, b, _sharedContact)) continue;
+				const bx = b.x;
+				const by = b.y;
+				const bz = b.z;
+				onContact(a, b, _sharedContact, context);
+				if (enteredNewCell(b, bx, by, bz, invCellSize)) {
+					displaced ??= resetDisplacements(scratch, cellSize);
+					insertEntity3D(displaced, b.entityId, b.x, b.y, b.z,
+						b.shape === AABB3D_SHAPE ? b.halfWidth : b.radius,
+						b.shape === AABB3D_SHAPE ? b.halfHeight : b.radius,
+						b.shape === AABB3D_SHAPE ? b.halfDepth : b.radius);
+				}
+				moved = enteredNewCell(a, x, y, z, invCellSize);
+				if (moved) break;
+			}
+			if (!moved) break;
 		}
 	}
 }

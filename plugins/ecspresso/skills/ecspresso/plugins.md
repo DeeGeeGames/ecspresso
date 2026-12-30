@@ -35,9 +35,9 @@ when a plugin registers multiple systems or is event-driven.
 | Transform 3D | `ecspresso/plugins/spatial/transform3D` | `postUpdate` | Hierarchical 3D transform propagation with quaternion composition |
 | Bounds | `ecspresso/plugins/spatial/bounds` | `postUpdate` | Screen bounds enforcement (destroy, clamp, wrap) |
 | Collision | `ecspresso/plugins/physics/collision` | `postUpdate` | AABB/circle events and [2D casts and overlaps](plugin-options.md#2d-queries-and-projectiles) |
-| Collision 3D | `ecspresso/plugins/physics/collision3D` | `postUpdate` | Layer-based AABB3D/sphere collision detection with events |
+| Collision 3D | `ecspresso/plugins/physics/collision3D` | `postUpdate` | Layer events and [bounded 3D casts](plugin-options.md#standalone-queries) |
 | Spatial Index | `ecspresso/plugins/spatial/spatial-index` | `fixedUpdate + postUpdate` | Spatial hashing for efficient proximity queries |
-| Spatial Index 3D | `ecspresso/plugins/spatial/spatial-index3D` | `fixedUpdate + postUpdate` | 3D spatial hashing for efficient proximity queries and broadphase acceleration |
+| Spatial Index 3D | `ecspresso/plugins/spatial/spatial-index3D` | `fixedUpdate + postUpdate` | [Standalone and ECS spatial indexes](plugin-options.md#standalone-queries) |
 | Camera | `ecspresso/plugins/spatial/camera` | `postUpdate` | Camera follow, shake, and bounds |
 | Camera 3D | `ecspresso/plugins/spatial/camera3D` | `postUpdate` | Perspective and orthographic orbit, follow, shake and zoom. [Details](plugin-options.md#camera-controls) |
 | Physics 3D | `ecspresso/plugins/physics/physics3D` | `fixedUpdate` | Gravity, forces, drag, Euler integration, impulse-based collision response |
@@ -48,7 +48,7 @@ when a plugin registers multiple systems or is event-driven.
 | Detection | `ecspresso/plugins/ai/detection` | `update` | Proximity detection with spatial-index, sorted by distance |
 | Flocking | `ecspresso/plugins/ai/flocking` | `update` | Boid flocking — separation, alignment, cohesion via force-based steering |
 | Behavior Tree | `ecspresso/plugins/ai/behavior-tree` | `update` | Composable priority-driven AI via behavior trees with hybrid traversal. Top-level helpers are blackboard-only; use `ecs.getHelpers(createBehaviorTreeHelpers)` after `.build()` when leaves need app-specific ECS component/resource/event types |
-| Pathfinding | `ecspresso/plugins/ai/pathfinding` | `update` | A* on a weighted nav grid; produces waypoints consumed by steering |
+| Pathfinding | `ecspresso/plugins/ai/pathfinding` | `update` | [Standalone A* and search diagnostics](plugin-options.md#standalone-queries), steering waypoints |
 | Health | `ecspresso/plugins/combat/health` | (event-driven) | Health/damage/death lifecycle |
 | Projectile | `ecspresso/plugins/combat/projectile` | `update` | [Homing and linear shots](plugin-options.md#2d-queries-and-projectiles) with optional swept hits |
 | Iso Projection | `ecspresso/plugins/isometric/projection` | `render` | Cartesian→isometric coordinate projection, iso camera sync |

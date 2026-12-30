@@ -15,6 +15,8 @@ export interface ShapeCast {
 	readonly to: Vector2D;
 	/** Omit to cast a bounded ray. */
 	readonly shape?: Shape2D;
+	/** Require interior overlap for a positive interval. First contact still gives the fraction. */
+	readonly strict?: boolean;
 }
 
 export interface ShapeHit {
@@ -63,11 +65,16 @@ export function overlapsShape(a: PositionedShape, b: PositionedShape, strict = f
 
 /** A flat-ended rectangle from start to end, with width measured across the beam. */
 export function overlapsBeam(start: Vector2D, end: Vector2D, width: number, target: PositionedShape, strict = false): boolean {
+	return beamEntry(start, end, width, target, strict) !== undefined;
+}
+
+/** Earliest fraction along the beam covered by the target, or undefined on a miss. */
+export function beamEntry(start: Vector2D, end: Vector2D, width: number, target: PositionedShape, strict = false): number | undefined {
 	const dx = end.x - start.x;
 	const dy = end.y - start.y;
 	const length = Math.hypot(dx, dy);
 	if (!Number.isFinite(length + width) || width < 0) throw new RangeError('Invalid beam dimensions');
-	if (!length && strict) return false;
+	if (!length && strict) return;
 	const u = length ? dx / length : 1;
 	const v = length ? dy / length : 0;
 	const { x, y, w, h, r } = bounds(target.position, target.shape);
@@ -75,36 +82,64 @@ export function overlapsBeam(start: Vector2D, end: Vector2D, width: number, targ
 	const cy = y - start.y - dy / 2;
 	const along = cx * u + cy * v;
 	const across = cy * u - cx * v;
-	if ('radius' in target.shape) return contains(along, across, length / 2, width / 2, r, strict);
+	if ('radius' in target.shape) {
+		if (!contains(along, across, length / 2, width / 2, r, strict)) return;
+		if (!length) return 0;
+		// Slice the disk at the closest lateral coordinate inside the strip.
+		const edge = Math.max(0, Math.abs(across) - width / 2);
+		const reach = Math.sqrt(Math.max(0, (r - edge) * (r + edge)));
+		return Math.max(0, Math.min(1, (along + length / 2 - reach) / length));
+	}
 
 	// Separating axes: the two beam axes plus the two target axes.
 	const c = Math.abs(u);
 	const s = Math.abs(v);
-	return contains(along, across, length / 2 + c * w + s * h, width / 2 + s * w + c * h, 0, strict)
-		&& contains(cx, cy, w + (length * c + width * s) / 2, h + (length * s + width * c) / 2, 0, strict);
+	if (!contains(along, across, length / 2 + c * w + s * h, width / 2 + s * w + c * h, 0, strict)
+		|| !contains(cx, cy, w + (length * c + width * s) / 2, h + (length * s + width * c) / 2, 0, strict)) return;
+
+	if (!length) return 0;
+	// Sweep the perpendicular face. Its projection across the beam already
+	// overlaps. Entry requires overlap along the beam AND on both box axes.
+	const enterAlong = (along + length / 2 - c * w - s * h) / length;
+	const enterX = dx ? (x - start.x - Math.sign(dx) * (w + s * width / 2)) / dx : 0;
+	const enterY = dy ? (y - start.y - Math.sign(dy) * (h + c * width / 2)) / dy : 0;
+	return Math.min(1, Math.max(0, enterAlong, enterX, enterY));
 }
 
 // Allow a few rounding steps when comparing normalized times in [0, 1].
 // Keep the actual returned fraction on the closed segment.
 const fractionTolerance = 8 * Number.EPSILON;
 
-function boxEntry(x: number, y: number, dx: number, dy: number, w: number, h: number): number {
+function boxEntry(x: number, y: number, dx: number, dy: number, w: number, h: number, strict: boolean, endX: number, endY: number): number {
+	// Compare the supplied endpoints before division. Reconstructing the
+	// final position by addition can put an endpoint-only touch inside.
+	if (strict && (Math.min(x, endX) >= w || Math.max(x, endX) <= -w
+		|| Math.min(y, endY) >= h || Math.max(y, endY) <= -h)) return Infinity;
 	if ((!dx && Math.abs(x) > w) || (!dy && Math.abs(y) > h)) return Infinity;
 	const enterX = dx ? (-x - Math.sign(dx) * w) / dx : -Infinity;
 	const enterY = dy ? (-y - Math.sign(dy) * h) / dy : -Infinity;
 	const exitX = dx ? (-x + Math.sign(dx) * w) / dx : Infinity;
 	const exitY = dy ? (-y + Math.sign(dy) * h) / dy : Infinity;
 	const enter = Math.max(0, enterX, enterY);
-	return enter <= Math.min(1, exitX, exitY) + fractionTolerance ? Math.min(enter, 1) : Infinity;
+	const exit = Math.min(1, exitX, exitY);
+	if (strict) return enter < exit ? enter : Infinity;
+	return enter <= exit + fractionTolerance ? Math.min(enter, 1) : Infinity;
 }
 
-function circleEntry(x: number, y: number, dx: number, dy: number, r: number): number {
+function circleEntry(x: number, y: number, dx: number, dy: number, r: number, strict: boolean, endX: number, endY: number): number {
 	const a = dx * dx + dy * dy;
 	const b = x * dx + y * dy;
 	if (!a || b >= 0) return Infinity;
 	const radiusTerm = a * r * r;
 	const cross = x * dy - y * dx;
 	const discriminant = radiusTerm - cross * cross;
+	if (strict) {
+		// No chord at tangency. When the closest approach is the end,
+		// require that supplied point to be inside the open disk.
+		if (discriminant <= 0 || Math.abs(cross) >= Math.sqrt(a) * r) return Infinity;
+		if (-b >= a && endX * endX + endY * endY >= r * r) return Infinity;
+		return Math.max(0, (-b - Math.sqrt(discriminant)) / a);
+	}
 	// A decimal tangent can subtract two almost identical rounded products.
 	const tolerance = 8 * Number.EPSILON * (radiusTerm + cross * cross);
 	if (discriminant < -tolerance) return Infinity;
@@ -113,21 +148,27 @@ function circleEntry(x: number, y: number, dx: number, dy: number, r: number): n
 	return Math.max(0, Math.min(1, enter));
 }
 
-function entry(a: Bounds, b: Bounds, dx: number, dy: number): number {
+function entry(a: Bounds, b: Bounds, dx: number, dy: number, strictEnd?: Bounds): number {
+	const strict = strictEnd !== undefined;
+	const endX = (strictEnd?.x ?? a.x) - b.x;
+	const endY = (strictEnd?.y ?? a.y) - b.y;
 	const x = a.x - b.x;
 	const y = a.y - b.y;
 	const w = a.w + b.w;
 	const h = a.h + b.h;
 	const r = a.r + b.r;
-	if (contains(x, y, w, h, r, false)) return 0;
-	if (!r) return boxEntry(x, y, dx, dy, w, h);
-	if (!w && !h) return circleEntry(x, y, dx, dy, r);
+	if (contains(x, y, w, h, r, strict)) return 0;
+	if (!r) return boxEntry(x, y, dx, dy, w, h, strict, endX, endY);
+	if (!w && !h) return circleEntry(x, y, dx, dy, r, strict, endX, endY);
 
 	// Exact rounded rectangle: two crossing strips and four corner disks.
 	return Math.min(
-		boxEntry(x, y, dx, dy, w + r, h), boxEntry(x, y, dx, dy, w, h + r),
-		circleEntry(x - w, y - h, dx, dy, r), circleEntry(x + w, y - h, dx, dy, r),
-		circleEntry(x - w, y + h, dx, dy, r), circleEntry(x + w, y + h, dx, dy, r),
+		boxEntry(x, y, dx, dy, w + r, h, strict, endX, endY),
+		boxEntry(x, y, dx, dy, w, h + r, strict, endX, endY),
+		circleEntry(x - w, y - h, dx, dy, r, strict, endX - w, endY - h),
+		circleEntry(x + w, y - h, dx, dy, r, strict, endX + w, endY - h),
+		circleEntry(x - w, y + h, dx, dy, r, strict, endX - w, endY + h),
+		circleEntry(x + w, y + h, dx, dy, r, strict, endX + w, endY + h),
 	);
 }
 
@@ -145,14 +186,14 @@ function contact(a: Bounds, b: Bounds, dx: number, dy: number, fraction: number)
 	return { fraction, point: { x: b.x + (x - b.x) * scale, y: b.y + (y - b.y) * scale } };
 }
 
-/** Bounded ray or moving shape against one stationary shape. Tangents count. */
+/** Bounded ray or moving shape against one stationary shape. Tangents count by default. */
 export function castShape(cast: ShapeCast, target: PositionedShape): ShapeHit | undefined {
 	const a = bounds(cast.from, cast.shape);
 	const b = bounds(target.position, target.shape);
 	const dx = cast.to.x - cast.from.x;
 	const dy = cast.to.y - cast.from.y;
 	if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new RangeError('Invalid cast endpoint');
-	const fraction = entry(a, b, dx, dy);
+	const fraction = entry(a, b, dx, dy, cast.strict ? bounds(cast.to, cast.shape) : undefined);
 	if (fraction <= 1) return contact(a, b, dx, dy, fraction);
 }
 
@@ -185,11 +226,13 @@ function compareHits(a: ColliderHit, b: ColliderHit): number {
 	return a.fraction - b.fraction || a.entityId - b.entityId;
 }
 
-function sample<L extends string>(a: Bounds, dx: number, dy: number, query: ColliderQuery<L>, target: Target<L>, hits: ColliderHit<L>[]) {
+function sample<L extends string>(
+	a: Bounds, dx: number, dy: number, strictEnd: Bounds | undefined,
+	query: ColliderQuery<L>, target: Target<L>, hits: ColliderHit<L>[],
+) {
 	const { bounds: b, entityId, collider, layer, collidesWith } = target;
 	if (query.exclude?.includes(entityId) || (query.layers && (layer === undefined || !query.layers.includes(layer)))) return;
-	if ('position' in query && query.strict && !contains(a.x - b.x, a.y - b.y, a.w + b.w, a.h + b.h, a.r + b.r, true)) return;
-	const fraction = entry(a, b, dx, dy);
+	const fraction = entry(a, b, dx, dy, strictEnd);
 	if (fraction <= 1) hits.push({ entityId, collider, layer, collidesWith, ...contact(a, b, dx, dy, fraction) });
 }
 
@@ -223,6 +266,7 @@ export function createColliderQuery<L extends string>(world: ColliderWorld<L>) {
 		const dx = cast ? query.to.x - query.from.x : 0;
 		const dy = cast ? query.to.y - query.from.y : 0;
 		if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new RangeError('Invalid cast endpoint');
+		const strictEnd = query.strict ? (cast ? bounds(query.to, query.shape) : a) : undefined;
 		const hits: ColliderHit<L>[] = [];
 		// Reconstructing an endpoint by addition can put an edge just short
 		// of its final cell. Round outwards only for candidate selection.
@@ -239,10 +283,10 @@ export function createColliderQuery<L extends string>(world: ColliderWorld<L>) {
 		if (index && index.grid._aliveGen === generation && largest < Number.MAX_SAFE_INTEGER && cells <= Math.max(64, targets.size)) {
 			for (const id of index.queryRect(minX, minY, maxX, maxY)) {
 				const target = targets.get(id);
-				if (target) sample(a, dx, dy, query, target, hits);
+				if (target) sample(a, dx, dy, strictEnd, query, target, hits);
 			}
 		} else {
-			for (const target of targets.values()) sample(a, dx, dy, query, target, hits);
+			for (const target of targets.values()) sample(a, dx, dy, strictEnd, query, target, hits);
 		}
 		return hits.sort(compareHits);
 	};
