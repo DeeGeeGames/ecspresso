@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Relay yard · ECSpresso</title>
+	<script src="./relay-yard.ts" type="module"></script>
+	<style>
+		* { box-sizing: border-box }
+		body { margin: 0; background: #101925; color: #edf5ff; font: 16px/1.5 system-ui, sans-serif }
+		main { width: min(94%, 940px); margin: 24px auto }
+		a { color: #a7bbcb; text-decoration: none }
+		h1 { font-size: clamp(28px, 5vw, 44px); letter-spacing: -0.055em; margin: 10px 0 0 }
+		p { margin: 0 0 16px; color: #b6c8d8 }
+		section { border: 1px solid #384d62; border-radius: 16px; overflow: hidden; background: #172433 }
+		#stage { height: clamp(260px, 49vw, 440px); position: relative;
+			background: radial-gradient(ellipse at center, #375266 0, transparent 74%),
+				radial-gradient(#35475a 1px, transparent 1px) 0 0 / 24px 24px, #19293b }
+		canvas { display: block }
+		aside, footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+			font: 13px/1.4 ui-monospace, monospace; color: #abbdcd }
+		aside { position: absolute; inset: 16px 18px auto; text-transform: uppercase; letter-spacing: 0.05em }
+		output { color: white; font-weight: bold }
+		footer { margin: 16px 2px }
+		nav { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px; border-top: 1px solid #384d62 }
+		button { color: inherit; padding: 9px 16px; font: 600 15px system-ui, sans-serif; background: #25384b;
+			border-radius: 7px; cursor: pointer; border: 1px solid #425a72 }
+		button:hover { filter: brightness(1.24) }
+		#pause { min-width: 93px; background: #75e8d3; color: #12283b; border-color: transparent }
+		#restart { margin-left: auto; background: transparent }
+		strong { font-weight: bold; color: #ff9666 }
+		strong:nth-of-type(2) { color: #59e9d5 }
+		strong:nth-of-type(3) { color: #ffdc75 }
+		@media (max-width: 580px) { button { flex: auto; padding: 9px } aside { inset: 10px 12px auto } }
+	</style>
+</head>
+<body>
+	<main>
+		<a href="/">← Examples</a>
+		<h1>Relay yard</h1>
+		<p>Each cart can take the bay its leader just left. Hold A to stop all three, then release it and step once.</p>
+		<section>
+			<div id="stage">
+				<aside><span>Tick <output id="tick">000</output></span><span>Scanner <output id="scan">Ready</output></span></aside>
+			</div>
+			<nav>
+				<button id="pause">Pause</button>
+				<button id="step">Step</button>
+				<button id="lead">Hold A</button>
+				<button id="view">Remove B view</button>
+				<button id="restart">Restart</button>
+			</nav>
+		</section>
+		<footer>
+			<span>Bay &nbsp; <strong>A</strong> <output id="A"></output> &nbsp; <strong>B</strong> <output id="B"></output> &nbsp; <strong>C</strong> <output id="C"></output></span>
+			<output id="frames"></output>
+		</footer>
+		<p>Remove B’s view and watch its bay number. The scanner can still find B, and C still follows it.</p>
+	</main>
+</body>
+</html>

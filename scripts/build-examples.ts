@@ -29,6 +29,7 @@ const examples = [
 	{ route: 'viewport-scaling', dir: 'viewport-scaling', html: 'viewport-scaling.html', entry: 'viewport-scaling.ts' },
 	{ route: 'platformer', dir: 'platformer', html: 'platformer.html', entry: 'platformer.ts' },
 	{ route: 'renderer-3d', dir: 'renderer-3d', html: 'renderer-3d.html', entry: 'renderer-3d.ts' },
+	{ route: 'relay-yard', dir: 'relay-yard', html: 'relay-yard.html', entry: 'relay-yard.ts' },
 	{ route: 'platformer3d', dir: 'platformer3d', html: 'platformer3d.html', entry: 'platformer3d.ts' },
 	{ route: 'rts-movement', dir: 'rts-movement', html: 'rts-movement.html', entry: 'rts-movement.ts' },
 	{ route: 'turret-defense', dir: 'turret-defense', html: 'turret-defense.html', entry: 'index.ts' },
