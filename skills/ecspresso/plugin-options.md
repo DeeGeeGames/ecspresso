@@ -108,6 +108,8 @@ Confirm exports in the installed package before using these operations.
   segments against spheres, boxes, upright capped cylinders and ellipsoids.
   Use `firstHit3D` or `allHits3D` on typed IDs with filters, an explicit
   tie comparator or an exact callback returning a full-segment fraction.
+  Set `tieTolerance` to group hits within a normalized fraction of each
+  group's earliest hit. It defaults to zero and preserves the raw contacts.
   `sweepShape3D` supports sphere and box pairs only. Its center and contact
   point differ. [3D guide](https://github.com/DeeGeeGames/ecspresso/blob/master/docs/collision-queries3D.md)
 - Use `createSpatialIndex` or `createSpatialIndex3D` from the spatial

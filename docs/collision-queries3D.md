@@ -88,12 +88,24 @@ target.
 `exclude` skips listed IDs and `filter(id)` can reject more targets before
 geometry is tested. IDs can be records, in which case exclusions use object
 identity. Each accepted target produces one hit carrying its original ID.
-Both functions scan the supplied iterable directly. Results sort by fraction,
-then `compare(a, b)` for equal fractions, then iteration order. Supply a
+Both functions scan the supplied iterable directly. By default, results sort
+by fraction, then `compare(a, b)` for equal fractions, then iteration order. Supply a
 total order such as cover priority followed by stable roster rank if candidate
 order varies by grid cell. With the same targets and pure callbacks,
 `firstHit3D` agrees with the first result of `allHits3D` without sorting.
 A miss returns `undefined` or an empty array, respectively.
+
+When rounding separates contacts that should tie, pass
+`{ ...options, tieTolerance: 1e-12 }` to either function. The tolerance is a
+fraction of the full cast length and defaults to zero. Negative or non-finite
+values throw `RangeError`. The reported fractions and points stay unchanged.
+
+Each group starts at the earliest remaining fraction and includes hits up to
+and including the tolerance from that fraction. For example, with tolerance
+0.125, fractions 0.25 and 0.375 tie, while 0.5 starts a new group. Within
+each group, `compare` decides priority. Without it, or when it returns zero,
+input order wins. With a positive tolerance, `firstHit3D` retains potential
+winners during the scan so it can resolve ties against the final minimum.
 
 ## Sweeps
 
