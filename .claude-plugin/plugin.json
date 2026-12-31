@@ -1,7 +1,7 @@
 {
 	"name": "ecspresso",
 	"description": "Build TypeScript applications with ECSpresso and audit how well the framework fits them.",
-	"version": "0.30.0",
+	"version": "0.30.1",
 	"author": {
 		"name": "David Granado"
 	}
