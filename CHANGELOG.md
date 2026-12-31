@@ -2,6 +2,14 @@
 
 All notable changes to ECSpresso are documented here. Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
+## Unreleased
+
+### Added
+
+- Set `tieTolerance` on `firstHit3D` and `allHits3D` to resolve near-equal
+  fractions with the caller's comparator or input order. Exact ordering
+  remains the default. Hit fractions and points stay unchanged.
+
 ## 0.30.0
 
 ### Added

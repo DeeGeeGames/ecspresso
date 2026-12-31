@@ -190,7 +190,9 @@ export interface CastOptions3D<Id> {
 	readonly layers?: readonly string[];
 	readonly exclude?: readonly Id[];
 	readonly filter?: (id: Id) => boolean;
-	/** Break equal-fraction ties. Remaining ties preserve input order. */
+	/** Maximum fraction from the earliest hit in each tie group. Finite and nonnegative, default 0. */
+	readonly tieTolerance?: number;
+	/** Break ties within each group. Remaining ties preserve input order. */
 	readonly compare?: (a: Id, b: Id) => number;
 }
 
@@ -203,8 +205,15 @@ function scan<Id>(
 ): CastHit3D<Id> | undefined {
 	const path = segment(cast);
 	const delta = finite(vec3Sub(path.to, path.from));
-	const { layers, exclude, filter, compare } = options;
-	let nearest: CastHit3D<Id> | undefined;
+	const { layers, exclude, filter, tieTolerance = 0 } = options;
+	if (!Number.isFinite(tieTolerance) || tieTolerance < 0) {
+		throw new RangeError('Expected a finite, nonnegative tie tolerance');
+	}
+	// A later target can lower the minimum and disqualify the current tie winner.
+	// Retain possible winners in input order without tracing the iterable twice.
+	const candidates: { id: Id; fraction: number }[] | undefined = !hits && tieTolerance > 0 ? [] : undefined;
+	let minimum = Infinity;
+	let nearest: { id: Id; fraction: number } | undefined;
 	for (const target of targets) {
 		const { id, layer } = target;
 		if (layers && (layer === undefined || !layers.includes(layer))) continue;
@@ -218,12 +227,25 @@ function scan<Id>(
 		}
 		if (hits) {
 			hits.push({ id, fraction, point: pointAt(path.from, delta, fraction) });
+		} else if (candidates) {
+			if (fraction - minimum > tieTolerance) continue;
+			if (minimum - fraction > tieTolerance) candidates.length = 0;
+			minimum = Math.min(minimum, fraction);
+			candidates.push({ id, fraction });
 		} else if (!nearest || fraction < nearest.fraction
-			|| (fraction === nearest.fraction && compare && compare(id, nearest.id) < 0)) {
-			nearest = { id, fraction, point: pointAt(path.from, delta, fraction) };
+			|| (fraction === nearest.fraction && options.compare && options.compare(id, nearest.id) < 0)) {
+			nearest = { id, fraction };
 		}
 	}
-	return nearest;
+	if (candidates) {
+		for (const candidate of candidates) {
+			if (candidate.fraction - minimum > tieTolerance) continue;
+			if (!nearest || (options.compare && options.compare(candidate.id, nearest.id) < 0)) {
+				nearest = candidate;
+			}
+		}
+	}
+	if (nearest) return { ...nearest, point: pointAt(path.from, delta, nearest.fraction) };
 }
 
 /** Scan for the first accepted hit without sorting or shortening the segment. */
@@ -233,13 +255,27 @@ export function firstHit3D<const Id>(
 	return scan(cast, targets, options);
 }
 
-/** Return all accepted hits by fraction, then caller tie rule, then input order. */
+/** Return all accepted hits by fraction group, then caller tie rule, then input order. */
 export function allHits3D<const Id>(
 	cast: Cast3D, targets: Iterable<CastTarget3D<Id>>, options: CastOptions3D<NoInfer<Id>> = {},
 ): CastHit3D<Id>[] {
 	const hits: CastHit3D<Id>[] = [];
 	scan(cast, targets, options, hits);
-	return hits.sort((a, b) => a.fraction - b.fraction || options.compare?.(a.id, b.id) || 0);
+	const { tieTolerance = 0 } = options;
+	if (tieTolerance === 0 || hits.length < 2) {
+		return hits.sort((a, b) => a.fraction - b.fraction || options.compare?.(a.id, b.id) || 0);
+	}
+
+	// Assign groups in fraction order, then stable-sort from the original input
+	// order. Pairwise comparisons within a tolerance would not be transitive.
+	const entries = hits.map(hit => ({ hit, group: 0 }));
+	let anchor = -Infinity;
+	for (const entry of entries.toSorted((a, b) => a.hit.fraction - b.hit.fraction)) {
+		if (entry.hit.fraction - anchor > tieTolerance) anchor = entry.hit.fraction;
+		entry.group = anchor;
+	}
+	entries.sort((a, b) => a.group - b.group || options.compare?.(a.hit.id, b.hit.id) || 0);
+	return entries.map(entry => entry.hit);
 }
 
 // ==================== Sweeps ====================

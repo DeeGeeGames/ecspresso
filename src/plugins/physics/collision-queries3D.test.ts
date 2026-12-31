@@ -86,6 +86,52 @@ describe('bounded 3D casts', () => {
 });
 
 describe('ordered 3D casts', () => {
+	test('tangent ellipsoids can tie without rounding the reported contacts', () => {
+		const shot = { from: vec3(960, 780, 36), to: vec3(1040, 780, 36) };
+		const targets = [
+			{ id: 2, position: vec3(1000, 733, 36), shape: { radii: vec3(47, 47, 36) } },
+			{ id: 1, position: vec3(1000, 805, 36), shape: { radii: vec3(25, 25, 36) } },
+		];
+		const compare = (a: number, b: number) => a - b;
+		const options = { compare, tieTolerance: 1e-12 };
+		for (const order of [targets, targets.toReversed()]) {
+			const exact = allHits3D(shot, order, { compare });
+			expect(exact.map(hit => hit.id)).toEqual([2, 1]);
+			expect(firstHit3D(shot, order, { compare, tieTolerance: 0 })).toEqual(exact[0]);
+			const hits = allHits3D(shot, order, options);
+			expect(hits).toEqual(exact.toReversed());
+			expect(firstHit3D(shot, order, options)).toEqual(hits[0]);
+		}
+	});
+
+	test('ties use the earliest fraction in each group even when it arrives last', () => {
+		const targets = [
+			{ id: 1, intersect: () => 0.5 },
+			{ id: 2, intersect: () => 0.375 },
+			{ id: 0, intersect: () => 0.625 },
+			{ id: 3, intersect: () => 0.25 },
+		];
+		const options = { tieTolerance: 0.125, compare: (a: number, b: number) => a - b };
+		for (const order of [targets, targets.toReversed()]) {
+			const hits = allHits3D(path, order.values(), options);
+			expect(hits.map(hit => hit.id)).toEqual([2, 3, 0, 1]);
+			expect(firstHit3D(path, order.values(), options)).toEqual(hits[0]);
+		}
+		for (const compare of [undefined, () => 0]) {
+			const stable = { ...options, compare };
+			const hits = allHits3D(path, targets, stable);
+			expect(hits.map(hit => hit.id)).toEqual([2, 3, 1, 0]);
+			expect(firstHit3D(path, targets, stable)).toEqual(hits[0]);
+		}
+	});
+
+	test('invalid tie tolerances fail even without hits', () => {
+		for (const tieTolerance of [-1, NaN, Infinity]) {
+			expect(() => firstHit3D(path, [], { tieTolerance })).toThrow(RangeError);
+			expect(() => allHits3D(path, [], { tieTolerance })).toThrow(RangeError);
+		}
+	});
+
 	test('a bound is only a candidate and callbacks always see the complete segment', () => {
 		const targets: CastTarget3D<string>[] = [
 			{ id: 'unit', position: vec3(5, 0, 0), shape: sphere.shape },
